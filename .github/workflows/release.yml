@@ -93,23 +93,21 @@ jobs:
           $hash = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash
           "$hash  $($exe.Name)" | Out-File -Encoding ascii "$($exe.FullName).sha256"
 
-      - name: Optional SignPath Foundation Code Signing (enable after SignPath approval)
-        # Once approved by SignPath Foundation:
-        # 1. Upload the NSIS installer with actions/upload-artifact@v4
-        # 2. Pass its artifact-id below and flip `if:` to `secrets.SIGNPATH_API_TOKEN != ''`
-        if: ${{ false }}
-        uses: signpath/github-action-submit-signing-request@v1
-        with:
-          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
-          organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
-          project-slug: desktop-voice-agent
-          signing-policy-slug: release-signing
-          github-artifact-id: 0
-          wait-for-completion: true
-          output-artifact-directory: frontend/src-tauri/target/release/bundle/nsis
+      # Optional SignPath Foundation Code Signing (uncomment after SignPath approval):
+      # 1. Upload the NSIS installer via actions/upload-artifact@v4
+      # 2. Pass its artifact-id and SIGNPATH_API_TOKEN / SIGNPATH_ORGANIZATION_ID secrets:
+      # - name: SignPath Foundation Code Signing
+      #   uses: signpath/github-action-submit-signing-request@v1
+      #   with:
+      #     api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+      #     organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+      #     project-slug: desktop-voice-agent
+      #     signing-policy-slug: release-signing
+      #     github-artifact-id: <artifact-id>
+      #     wait-for-completion: true
+      #     output-artifact-directory: frontend/src-tauri/target/release/bundle/nsis
 
-      - name: Generate latest.json for Tauri Auto-Updater (when signing key is set)
-        if: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+      - name: Generate latest.json for Tauri Auto-Updater (when .sig exists)
         shell: pwsh
         run: |
           $version = (Get-Content "frontend/src-tauri/tauri.conf.json" -Raw | ConvertFrom-Json).version
@@ -118,6 +116,8 @@ jobs:
           if ($exe -and $sig) {
             $repo = "${{ github.repository }}"
             $sigText = (Get-Content $sig.FullName -Raw).Trim()
+            # GitHub Releases replaces spaces with dots in asset download URLs!
+            $assetUrlName = $exe.Name -replace ' ', '.'
             $obj = @{
               version = $version
               notes = "Mama Voice Assistant v$version — automatic update via GitHub Releases."
@@ -125,11 +125,14 @@ jobs:
               platforms = @{
                 "windows-x86_64" = @{
                   signature = $sigText
-                  url = "https://github.com/$repo/releases/download/v$version/$($exe.Name)"
+                  url = "https://github.com/$repo/releases/download/v$version/$assetUrlName"
                 }
               }
             }
             $obj | ConvertTo-Json -Depth 5 | Out-File -Encoding utf8 "frontend/src-tauri/target/release/bundle/nsis/latest.json"
+            Write-Host "Generated latest.json for v$version -> $assetUrlName"
+          } else {
+            Write-Host "No .sig file found (TAURI_SIGNING_PRIVATE_KEY unset) — skipping latest.json."
           }
 
       - name: Publish Release Assets (installer + .sha256 + latest.json when signed)
