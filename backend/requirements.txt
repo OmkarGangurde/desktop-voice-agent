@@ -1,0 +1,9 @@
+# =============================================================================
+# Voice Agent Desktop (v2) — Full Backend Requirements (Windows x64, CPU-safe)
+# =============================================================================
+# Recommended Python: >=3.12,<3.14 (sweet spot: Python 3.12.x)
+# Install lean Slice A/C deps only:  pip install -r backend/requirements-core.txt
+# Install full backend (incl. audio): pip install -r backend/requirements.txt
+
+-r requirements-core.txt
+-r requirements-audio.txt

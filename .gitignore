@@ -1,0 +1,68 @@
+# Environment & secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Python virtual environments & caches
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+
+# Node / Next.js
+node_modules/
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+out/
+.turbo/
+
+# Build / Packaging artifacts
+dist/
+build/
+*.spec.bak
+backend/dist/
+backend/build/
+frontend/src-tauri/target/
+frontend/src-tauri/binaries/
+*.msi
+*.exe
+
+# Local databases & runtime data
+*.sqlite
+*.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+*.db
+*.db-wal
+*.db-shm
+
+# Audio temp files & downloaded ML models
+tmp_audio/
+*.wav
+*.mp3
+*.ogg
+*.flac
+*.pcm
+*.raw
+models/
+*.onnx
+*.bin
+
+# Logs & OS junk
+*.log
+logs/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# IDE / editor local state
+.vscode/settings.json
+.idea/

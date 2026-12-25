@@ -1,0 +1,76 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Mama Voice Assistant",
+  "version": "0.3.1",
+  "identifier": "com.mama.voiceagent.desktop",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:3000",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../out"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Mama — Voice Assistant",
+        "url": "/",
+        "width": 1060,
+        "height": 740,
+        "minWidth": 780,
+        "minHeight": 560,
+        "center": true,
+        "visible": false,
+        "decorations": true,
+        "transparent": false
+      },
+      {
+        "label": "island",
+        "title": "Mama Dynamic Island",
+        "url": "/island/",
+        "width": 144,
+        "height": 48,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "resizable": false,
+        "focus": false,
+        "shadow": false,
+        "visible": true
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; connect-src 'self' http://127.0.0.1:8000 ws://127.0.0.1:8000 http://localhost:8000 ws://localhost:8000; style-src 'self' 'unsafe-inline'; img-src 'self' data:"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "createUpdaterArtifacts": true,
+    "targets": ["nsis"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.ico"
+    ],
+    "windows": {
+      "webviewInstallMode": {
+        "type": "downloadBootstrapper"
+      }
+    },
+    "resources": {
+      "../../browser-extension": "browser-extension",
+      "../../backend/dist/voice-agent-backend": "voice-agent-backend"
+    }
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDNBMDhFMjI0N0YwMjcxQjkKUldTNWNRSi9KT0lJT3RObHZlTXNEclc5Ly8wei8ySDQrK1ZJUzU3ZU5MdlU5Sm5vcE1jbmZGSXAK",
+      "endpoints": [
+        "https://github.com/OmkarGangurde/desktop-voice-agent/releases/latest/download/latest.json"
+      ]
+    }
+  }
+}

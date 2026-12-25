@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Mama Media Bridge</title>
+    <style>
+      body {
+        width: 260px;
+        margin: 0;
+        padding: 14px;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        background: #0c0d12;
+        color: #f4f4f5;
+      }
+      .row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+      .title { font-size: 13px; font-weight: 600; }
+      .badge { font-size: 10px; padding: 2px 8px; border-radius: 999px; border: 1px solid rgba(255,255,255,0.12); }
+      .ok { color: #6ee7b7; background: rgba(16,185,129,0.15); border-color: rgba(52,211,153,0.3); }
+      .off { color: #fda4af; background: rgba(244,63,94,0.12); border-color: rgba(251,113,133,0.25); }
+      .list { margin-top: 10px; display: flex; flex-direction: column; gap: 6px; }
+      .item { background: rgba(255,255,255,0.05); border: 1px solid rgba(255,255,255,0.08); border-radius: 10px; padding: 7px 9px; font-size: 11px; }
+      .app { font-size: 10px; color: #a1a1aa; margin-bottom: 2px; }
+      .empty { font-size: 11px; color: #71717a; margin-top: 10px; }
+    </style>
+  </head>
+  <body>
+    <div class="row">
+      <div class="title">Mama Media Bridge</div>
+      <div id="status" class="badge off">Checking…</div>
+    </div>
+    <div id="tabs" class="list"></div>
+    <script src="popup.js"></script>
+  </body>
+</html>

@@ -1,0 +1,144 @@
+name: CI & Windows Release Build (Auto-Updater + SignPath Ready)
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  test-and-typecheck:
+    name: Tests & Type-Check (Windows x64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install backend deps
+        run: |
+          python -m venv backend/.venv
+          backend/.venv/Scripts/pip install --upgrade pip
+          backend/.venv/Scripts/pip install -r backend/requirements.txt pytest
+
+      - name: Run pytest
+        run: backend/.venv/Scripts/python.exe -m pytest backend/tests -q
+
+      - name: Type-check & build Next.js UI
+        working-directory: frontend
+        run: |
+          npm ci
+          npx tsc --noEmit
+          npm run build
+
+      - name: Validate MV3 browser extension
+        run: |
+          node --check browser-extension/content.js
+          node --check browser-extension/background.js
+          node -e "JSON.parse(require('fs').readFileSync('browser-extension/manifest.json','utf8'))"
+
+  release-windows-x64:
+    name: Build & Publish Auto-Update Release (Windows x64)
+    needs: test-and-typecheck
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Install backend deps + PyInstaller
+        run: |
+          python -m venv backend/.venv
+          backend/.venv/Scripts/pip install --upgrade pip
+          backend/.venv/Scripts/pip install -r backend/requirements.txt pyinstaller
+
+      - name: Build lightweight PyInstaller sidecar (Ollama uses dedicated GPU automatically)
+        run: ./scripts/build-sidecar.ps1
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Build Tauri NSIS installer + signed updater artifacts (latest.json)
+        working-directory: frontend
+        env:
+          # Free ed25519 key for Tauri in-app auto-updater verification (NOT Windows SmartScreen cert).
+          # Add TAURI_SIGNING_PRIVATE_KEY in GitHub Repo Secrets to enable cryptographic auto-updates.
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        shell: pwsh
+        run: |
+          npx tauri build
+          $exe = Get-ChildItem "src-tauri/target/release/bundle/nsis/*-setup.exe" | Select-Object -First 1
+          if (-not $exe) { throw "NSIS installer not found." }
+          $hash = (Get-FileHash $exe.FullName -Algorithm SHA256).Hash
+          "$hash  $($exe.Name)" | Out-File -Encoding ascii "$($exe.FullName).sha256"
+
+      - name: Optional SignPath Foundation Code Signing (enable after SignPath approval)
+        # Once approved by SignPath Foundation:
+        # 1. Upload the NSIS installer with actions/upload-artifact@v4
+        # 2. Pass its artifact-id below and flip `if:` to `secrets.SIGNPATH_API_TOKEN != ''`
+        if: ${{ false }}
+        uses: signpath/github-action-submit-signing-request@v1
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: desktop-voice-agent
+          signing-policy-slug: release-signing
+          github-artifact-id: 0
+          wait-for-completion: true
+          output-artifact-directory: frontend/src-tauri/target/release/bundle/nsis
+
+      - name: Generate latest.json for Tauri Auto-Updater (when signing key is set)
+        if: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY != '' }}
+        shell: pwsh
+        run: |
+          $version = (Get-Content "frontend/src-tauri/tauri.conf.json" -Raw | ConvertFrom-Json).version
+          $exe = Get-ChildItem "frontend/src-tauri/target/release/bundle/nsis/*-setup.exe" | Select-Object -First 1
+          $sig = Get-ChildItem "frontend/src-tauri/target/release/bundle/nsis/*-setup.exe.sig" | Select-Object -First 1
+          if ($exe -and $sig) {
+            $repo = "${{ github.repository }}"
+            $sigText = (Get-Content $sig.FullName -Raw).Trim()
+            $obj = @{
+              version = $version
+              notes = "Mama Voice Assistant v$version — automatic update via GitHub Releases."
+              pub_date = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+              platforms = @{
+                "windows-x86_64" = @{
+                  signature = $sigText
+                  url = "https://github.com/$repo/releases/download/v$version/$($exe.Name)"
+                }
+              }
+            }
+            $obj | ConvertTo-Json -Depth 5 | Out-File -Encoding utf8 "frontend/src-tauri/target/release/bundle/nsis/latest.json"
+          }
+
+      - name: Publish Release Assets (installer + .sha256 + latest.json when signed)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          generate_release_notes: true
+          files: |
+            frontend/src-tauri/target/release/bundle/nsis/*-setup.exe
+            frontend/src-tauri/target/release/bundle/nsis/*-setup.exe.sha256
+            frontend/src-tauri/target/release/bundle/nsis/*-setup.exe.sig
+            frontend/src-tauri/target/release/bundle/nsis/latest.json

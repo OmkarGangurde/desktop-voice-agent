@@ -1,0 +1,44 @@
+# =============================================================================
+# CPU-Safe Audio & Windows Automation Dependencies (Slice B & Tools)
+# =============================================================================
+# STRICT CPU RULE: Do NOT install onnxruntime-gpu, torch, or CUDA packages.
+# Keep STT/VAD/WakeWord on CPU so PyInstaller --onedir runs on non-NVIDIA PCs.
+
+# --- Windows OS Automation & Screen Vision ---
+pycaw==20260927
+comtypes==1.5.0
+mss==10.2.0
+pyautogui==0.9.54
+pygetwindow==0.0.9
+screen-brightness-control==0.27.2
+pyperclip==1.11.0
+
+# --- Live Web Grounding (Key-free) ---
+ddgs==9.16.1
+beautifulsoup4==4.15.0
+
+# --- CPU-Safe Audio Pipeline ---
+sounddevice==0.5.6
+soundfile==0.14.0
+numpy==2.5.5
+onnxruntime==1.32.0
+ctranslate2==4.9.4
+faster-whisper==1.2.1
+# Use pysilero-vad (zero runtime deps, cp39-abi3 ONNX) instead of bare
+# `silero-vad`, which unconditionally pulls in PyTorch (~2+ GB).
+pysilero-vad==3.4.1
+openwakeword==0.6.0
+
+# --- TTS ---
+edge-tts==7.4.2
+piper-tts==1.9.2          # Fast offline CPU ONNX TTS (~50-120ms TTFB, zero PyTorch)
+# Optional studio-quality offline CPU TTS (requires Python <3.14,>=3.10):
+# kokoro-onnx==0.6.1
+
+# --- Live Media (Windows GSMTC Now Playing on Dynamic Island) ---
+winrt-runtime==4.2.1
+winrt-Windows.Foundation==4!10.0.28000.3231
+winrt-Windows.Media.Control==4!10.0.28000.3231
+
+# --- Sidecar Packaging (Slice E) ---
+pyinstaller==6.22.3

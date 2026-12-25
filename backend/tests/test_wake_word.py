@@ -1,0 +1,51 @@
+"""Unit tests for multilingual 'Mama' wake-word gate."""
+
+from __future__ import annotations
+
+from backend.tools.wake_word import extract_wake_command
+
+
+def test_wake_word_english_and_variants() -> None:
+    assert extract_wake_command("Mama, what time is it?") == (True, "what time is it?")
+    assert extract_wake_command("Hey Mama open Chrome") == (True, "open Chrome")
+    assert extract_wake_command("OK maama, mute") == (True, "mute")
+    assert extract_wake_command("Hey Momma, open Chrome") == (True, "open Chrome")
+    assert extract_wake_command("Momma") == (True, "")
+    assert extract_wake_command("Mama") == (True, "")
+    assert extract_wake_command("Hey Mama!") == (True, "")
+    assert extract_wake_command("Mapa!") == (True, "")
+    assert extract_wake_command("Hey there Mama") == (True, "")
+
+
+def test_wake_word_hindi_marathi_telugu() -> None:
+    assert extract_wake_command("मामा समय क्या हुआ?") == (True, "समय क्या हुआ?")
+    assert extract_wake_command("हे मामा क्रोम खोलो") == (True, "क्रोम खोलो")
+    assert extract_wake_command("మామా టైమ్ ఎంత?") == (True, "టైమ్ ఎంత?")
+    assert extract_wake_command("మామా") == (True, "")
+
+
+def test_background_chatter_ignored_outside_followup() -> None:
+    assert extract_wake_command("let's grab coffee after the meeting") == (False, "")
+    assert extract_wake_command("did you send the email yet?") == (False, "")
+    # Repeated-syllable hallucinations & non-word prefixes MUST NOT activate Mama
+    assert extract_wake_command("మామామామా.") == (False, "")
+    assert extract_wake_command("మామామా.") == (False, "")
+    assert extract_wake_command("mama mama mama") == (False, "")
+    assert extract_wake_command("mamacita hello") == (False, "")
+    assert extract_wake_command("Mama, mama mama") == (False, "")
+    # Inside 10s follow-up window, no need to repeat "Mama"
+    assert extract_wake_command("and check my battery", in_follow_up_window=True) == (
+        True,
+        "and check my battery",
+    )
+
+
+def test_whisper_hallucination_guard() -> None:
+    from backend.main import _is_whisper_hallucination
+
+    assert _is_whisper_hallucination("Windows voice assistant commands.", -0.2) is True
+    assert _is_whisper_hallucination("hello there", -1.45) is True
+    assert _is_whisper_hallucination("who created you", -0.95, no_speech_prob=0.1, language="en") is False
+    assert _is_whisper_hallucination("hello there", -0.3, no_speech_prob=0.75) is True
+    assert _is_whisper_hallucination("안녕", -0.2, language="ko") is True
+    assert _is_whisper_hallucination("Mama, check battery", -0.2, no_speech_prob=0.1, language="en") is False
