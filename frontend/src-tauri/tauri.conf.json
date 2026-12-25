@@ -1,7 +1,7 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Mama Voice Assistant",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "identifier": "com.mama.voiceagent.desktop",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -58,6 +58,11 @@
     "windows": {
       "webviewInstallMode": {
         "type": "downloadBootstrapper"
+      },
+      "nsis": {
+        "installerIcon": "icons/icon.ico",
+        "installMode": "currentUser",
+        "installerHooks": "windows/hooks.nsh"
       }
     },
     "resources": {
@@ -70,7 +75,10 @@
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDNBMDhFMjI0N0YwMjcxQjkKUldTNWNRSi9KT0lJT3RObHZlTXNEclc5Ly8wei8ySDQrK1ZJUzU3ZU5MdlU5Sm5vcE1jbmZGSXAK",
       "endpoints": [
         "https://github.com/OmkarGangurde/desktop-voice-agent/releases/latest/download/latest.json"
-      ]
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
     }
   }
 }

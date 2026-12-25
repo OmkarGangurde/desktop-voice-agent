@@ -83,6 +83,20 @@ fn position_island_top_center(app: &tauri::AppHandle) {
 }
 
 #[tauri::command]
+fn prepare_for_update(app: tauri::AppHandle) -> bool {
+    kill_sidecar(&app.state::<SidecarState>());
+    #[cfg(target_os = "windows")]
+    {
+        let _ = Command::new("taskkill")
+            .args(["/IM", "voice-agent-backend.exe", "/T", "/F"])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status();
+        std::thread::sleep(Duration::from_millis(450));
+    }
+    true
+}
+
+#[tauri::command]
 fn toggle_dashboard(app: tauri::AppHandle) -> bool {
     if let Some(win) = app.get_webview_window("main") {
         let visible = win.is_visible().unwrap_or(false);
@@ -105,7 +119,7 @@ fn main() {
 
     tauri::Builder::default()
         .manage(SidecarState(Mutex::new(None)))
-        .invoke_handler(tauri::generate_handler![toggle_dashboard])
+        .invoke_handler(tauri::generate_handler![toggle_dashboard, prepare_for_update])
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
             // Strictly keep ONE main window and ONE island window alive
             if let Some(win) = app.get_webview_window("main") {

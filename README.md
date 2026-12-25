@@ -6,9 +6,9 @@
 
 <p align="center">
   <a href="https://github.com/OmkarGangurde/desktop-voice-agent/releases/latest">
-    <img alt="Download Windows x64" src="https://img.shields.io/badge/Download-Windows%20x64%20(v0.3.2)-0ea5e9?style=for-the-badge&logo=windows" />
+    <img alt="Download Windows x64" src="https://img.shields.io/badge/Download-Windows%20x64%20(v0.3.3)-0ea5e9?style=for-the-badge&logo=windows" />
   </a>
-  <img alt="Version" src="https://img.shields.io/badge/version-0.3.2-10b981?style=for-the-badge" />
+  <img alt="Version" src="https://img.shields.io/badge/version-0.3.3-10b981?style=for-the-badge" />
   <img alt="Tests" src="https://img.shields.io/badge/tests-68%20passed-22c55e?style=for-the-badge" />
   <img alt="Local AI" src="https://img.shields.io/badge/AI-Ollama%20GPU%20%2B%20Gemini-8b5cf6?style=for-the-badge" />
   <img alt="Auto Update" src="https://img.shields.io/badge/Auto--Update-Tauri%20v2%20%2B%20GitHub-06b6d4?style=for-the-badge" />
@@ -18,13 +18,13 @@
 
 ## Install (Windows x64)
 
-> **Latest Release:** [Download `Mama Voice Assistant_0.3.2_x64-setup.exe`](https://github.com/OmkarGangurde/desktop-voice-agent/releases/latest)
+> **Latest Release:** [Download `Mama Voice Assistant_0.3.3_x64-setup.exe`](https://github.com/OmkarGangurde/desktop-voice-agent/releases/latest)
 >
 > Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/) *(pending open-source onboarding; unsigned builds verify via SHA-256 checksum in the meantime)*.
 >
 > *(Repository: `https://github.com/OmkarGangurde/desktop-voice-agent` — also see [All Releases](https://github.com/OmkarGangurde/desktop-voice-agent/releases))*
 
-1. Download **`Mama Voice Assistant_0.3.2_x64-setup.exe`** from the link above.
+1. Download **`Mama Voice Assistant_0.3.3_x64-setup.exe`** from the link above.
 2. Run the installer. *(If Windows SmartScreen shows "Windows protected your PC" on an unsigned community build, click **More info → Run anyway** — or see [Code Signing Status](#code-signing--security).)*
 3. Mama launches directly into the **top-center Dynamic Island pill** (and auto-starts hidden at login). Hover the pill and click the **Dashboard** icon to open Setup / Analytics / Settings.
 4. *(Optional, recommended for full offline use)* In **Setup** or **Settings → Offline Models**, install:
@@ -40,7 +40,7 @@
 
 | Platform / Arch | Status | Notes |
 | --- | --- | --- |
-| **Windows 10/11 `x64`** | **Production Ready (`v0.3.2`)** | Full NSIS installer + Tauri v2 auto-updater + lightweight portable sidecar + MV3 extension |
+| **Windows 10/11 `x64`** | **Production Ready (`v0.3.3`)** | Full NSIS installer + Tauri v2 auto-updater + lightweight portable sidecar + MV3 extension |
 | **Windows 11 `ARM64`** | **Planned (native runner required)** | Python audio/ONNX C extensions (`ctranslate2`, `onnxruntime`, `pywin32`, `winrt`) cannot be reliably cross-compiled from x64; must build natively on `windows-11-arm` |
 | **Linux (`x64`)** | **Roadmap / Partial** | Core FastAPI/LLM/Next.js UI are portable, but Windows-native automation (`winrt`, `pycaw`, `comtypes`, `pywin32`, `wmi`, `WinVaultKeyring`) requires Linux backends (`playerctl`/MPRIS, `pactl`, `libsecret`, `xdotool`) |
 
@@ -173,7 +173,7 @@ Installed Mama apps automatically check GitHub Releases (`latest.json`) via **Ta
 
 To publish a new update to all users:
 1. Bump version in `backend/config.py`, `frontend/package.json`, `frontend/src-tauri/Cargo.toml`, and `frontend/src-tauri/tauri.conf.json`.
-2. Push a tag (e.g. `git tag v0.3.2 && git push origin v0.3.2`).
+2. Push a tag (e.g. `git tag v0.3.3 && git push origin v0.3.3`).
 3. GitHub Actions runs all tests, builds the installer + `.sha256` + signed `latest.json`, and publishes the release — every installed app notifies users automatically.
 
 ## Code Signing & Security

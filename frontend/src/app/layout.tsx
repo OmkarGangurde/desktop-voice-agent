@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import { AppDataProvider } from "@/components/AppDataProvider";
+import { UpdateProvider } from "@/components/UpdateProvider";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -15,7 +16,9 @@ export default function RootLayout({
   return (
     <html lang="en" className="dark">
       <body className="antialiased selection:bg-sky-500/30 selection:text-white">
-        <AppDataProvider>{children}</AppDataProvider>
+        <AppDataProvider>
+          <UpdateProvider>{children}</UpdateProvider>
+        </AppDataProvider>
       </body>
     </html>
   );

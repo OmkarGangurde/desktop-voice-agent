@@ -68,6 +68,8 @@ interface DynamicIslandProps {
   systemAudio?: SystemAudioState | null;
   liveToast?: LiveToast | null;
   reminderCountdown?: ReminderCountdown | null;
+  updateVersion?: string | null;
+  onOpenUpdate?: () => void;
   reducedMotion?: boolean;
   onPrimaryClick?: () => void;
   onBargeIn?: () => void;
@@ -138,6 +140,8 @@ export function DynamicIsland({
   systemAudio = null,
   liveToast = null,
   reminderCountdown = null,
+  updateVersion = null,
+  onOpenUpdate,
   reducedMotion = false,
   onPrimaryClick,
   onBargeIn,
@@ -495,6 +499,16 @@ export function DynamicIsland({
                 >
                   <LayoutDashboard className="h-3 w-3" />
                 </button>
+                {updateVersion && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenUpdate?.()}
+                    className="px-1.5 py-0.5 rounded-full bg-sky-500/25 border border-sky-400/40 text-sky-200 hover:bg-sky-400/35 text-[9px] font-semibold transition cursor-pointer"
+                    title={`Mama v${updateVersion} available — click to open Dashboard & update`}
+                  >
+                    ↑{updateVersion}
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => setPinned((p) => !p)}
@@ -796,6 +810,7 @@ export function DynamicIsland({
             <span className="text-[12px] font-medium tracking-tight text-zinc-300 flex items-center gap-1">
               {micMuted ? <MicOff className="h-3 w-3 text-rose-300" /> : null}
               {systemAudio?.muted ? <VolumeX className="h-3 w-3 text-amber-300" /> : null}
+              {updateVersion ? <span className="h-1.5 w-1.5 rounded-full bg-sky-400 animate-pulse" title={`Update v${updateVersion} ready`} /> : null}
               Mama
             </span>
           </motion.div>

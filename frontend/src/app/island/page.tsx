@@ -2,6 +2,7 @@
 
 import React, { useEffect } from "react";
 import { DynamicIsland } from "@/components/DynamicIsland";
+import { useUpdate } from "@/components/UpdateProvider";
 import { useSettings } from "@/hooks/useSettings";
 import { useVoiceWS } from "@/hooks/useVoiceWS";
 import { VoiceState } from "@/hooks/types";
@@ -27,6 +28,7 @@ const ISLAND_WIN_BOUNDS: Record<VoiceState, { w: number; h: number }> = {
 export default function IslandOverlayPage() {
   const voice = useVoiceWS();
   const { settings } = useSettings();
+  const { update } = useUpdate();
   const [islandExpanded, setIslandExpanded] = React.useState(false);
   const [islandTab, setIslandTab] = React.useState<"media" | "quick">("media");
   const lastSizeRef = React.useRef<string>("");
@@ -170,6 +172,14 @@ export default function IslandOverlayPage() {
         systemAudio={voice.systemAudio}
         liveToast={voice.liveToast}
         reminderCountdown={voice.reminderCountdown}
+        updateVersion={update?.version ?? null}
+        onOpenUpdate={() => {
+          if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+            import("@tauri-apps/api/core")
+              .then(({ invoke }) => invoke("toggle_dashboard"))
+              .catch(() => {});
+          }
+        }}
         reducedMotion={reducedMotion}
         onPrimaryClick={() => voice.pttStart()}
         onBargeIn={() => voice.bargeIn()}

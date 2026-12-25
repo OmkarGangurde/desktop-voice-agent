@@ -3,9 +3,10 @@
 import React from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { BarChart3, Mic, Settings, ShieldCheck, Sparkles, Wrench } from "lucide-react";
+import { ArrowUpCircle, BarChart3, Mic, Settings, ShieldCheck, Sparkles, Wrench } from "lucide-react";
 import { useAppSettings, useAppVoice } from "@/components/AppDataProvider";
 import { UpdateBanner } from "@/components/UpdateBanner";
+import { useUpdate } from "@/components/UpdateProvider";
 import { RoutingMode } from "@/hooks/types";
 
 const NAV_ITEMS = [
@@ -48,6 +49,7 @@ export function AppShell({
   const pathname = usePathname();
   const voice = useAppVoice();
   const { settings, updateSettings } = useAppSettings();
+  const { update, showBanner, installUpdate } = useUpdate();
 
   const currentMode: RoutingMode =
     (voice.liveSettings?.routing_mode ?? settings?.routing_mode ?? "auto_hybrid") as RoutingMode;
@@ -98,6 +100,20 @@ export function AppShell({
           </nav>
 
           <div className="flex items-center gap-2 shrink-0">
+            {update && (
+              <button
+                type="button"
+                onClick={() => {
+                  showBanner();
+                  installUpdate();
+                }}
+                title={`Update available: Mama v${update.version}. Click to update & restart.`}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-sky-500/20 border border-sky-400/40 text-sky-200 hover:bg-sky-400/30 transition cursor-pointer animate-pulse"
+              >
+                <ArrowUpCircle className="h-3 w-3" />
+                <span>v{update.version}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={cycleMode}
