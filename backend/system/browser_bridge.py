@@ -40,6 +40,7 @@ class BrowserMediaBridge:
     def __init__(self) -> None:
         self._lock = threading.RLock()
         self._ws: WebSocket | None = None
+        self._clients: set[WebSocket] = set()
         self._loop: asyncio.AbstractEventLoop | None = None
         self._tabs: list[dict[str, Any]] = []
         self._last_sync_ts: float = 0.0
@@ -47,19 +48,25 @@ class BrowserMediaBridge:
 
     def attach(self, ws: WebSocket, loop: asyncio.AbstractEventLoop) -> None:
         with self._lock:
+            self._clients.add(ws)
             self._ws = ws
             self._loop = loop
 
     def detach(self, ws: WebSocket) -> None:
         with self._lock:
+            self._clients.discard(ws)
             if self._ws is ws:
-                self._ws = None
-                self._tabs = []
-                self._last_sync_ts = 0.0
-                for fut in self._pending.values():
-                    if not fut.done():
-                        fut.set_result({"ok": False, "error": "extension_disconnected"})
-                self._pending.clear()
+                if self._clients:
+                    # Keep another live extension connection active instead of dropping tabs!
+                    self._ws = next(iter(self._clients))
+                else:
+                    self._ws = None
+                    self._tabs = []
+                    self._last_sync_ts = 0.0
+                    for fut in self._pending.values():
+                        if not fut.done():
+                            fut.set_result({"ok": False, "error": "extension_disconnected"})
+                    self._pending.clear()
 
     def is_connected(self) -> bool:
         with self._lock:

@@ -50,3 +50,57 @@ def test_piper_resolve_matches_language_prefix(tmp_path: Path, monkeypatch) -> N
     backend = PiperTTSBackend()
     assert backend._resolve_model("hi-IN-SwaraNeural") == hi_file
     assert backend._resolve_model("en-US-AvaMultilingualNeural") == en_file
+
+
+def test_resumable_download_sends_range_and_completes(tmp_path: Path, monkeypatch) -> None:
+    from backend.system import bootstrap
+
+    dest = tmp_path / "voice.onnx"
+    part = dest.with_suffix(".onnx.part")
+    part.write_bytes(b"hello ")
+    seen_headers: list[dict[str, str]] = []
+
+    class _FakeResp:
+        status_code = 206
+        headers = {"content-range": "bytes 6-10/11", "content-length": "5"}
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_a):
+            return False
+
+        def raise_for_status(self):
+            pass
+
+        def iter_bytes(self, chunk_size=131072):
+            yield b"world"
+
+    def _fake_stream(_method, _url, headers=None, **_kw):
+        seen_headers.append(dict(headers or {}))
+        return _FakeResp()
+
+    monkeypatch.setattr(bootstrap.httpx, "stream", _fake_stream)
+    prog: list[tuple[int, int]] = []
+    total = bootstrap._download_file_resumable(
+        "https://example.com/voice.onnx",
+        dest,
+        lambda d, t, _s: prog.append((d, t)),
+    )
+    assert seen_headers[0]["Range"] == "bytes=6-"
+    assert total == 11
+    assert dest.read_bytes() == b"hello world"
+    assert not part.exists()
+    assert prog[-1] == (11, 11)
+
+
+def test_pause_job_sets_cancel_event_and_status() -> None:
+    from backend.system import bootstrap
+
+    ev = bootstrap._new_cancel_event("piper:test_pause")
+    bootstrap._set_job("piper:test_pause", status="running", progress_pct=42.0, message="Downloading…")
+    res = bootstrap.pause_job("piper:test_pause")
+    assert res["ok"] is True
+    assert res["status"] == "paused"
+    assert ev.is_set() is True
+    assert bootstrap._get_jobs_dict()["piper:test_pause"]["status"] == "paused"

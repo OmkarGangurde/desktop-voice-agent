@@ -242,7 +242,7 @@ export default function AnalyticsPage() {
 
   useEffect(() => {
     load();
-  }, [load]);
+  }, [load, voice.connected]);
 
   const vramTotal = data?.hardware.vram_total_mb || 4096;
   const vramUsed = data?.hardware.vram_used_mb || 0;
@@ -283,11 +283,16 @@ export default function AnalyticsPage() {
           </button>
         </div>
 
-        {err && (
+        {err && !voice.connected && err.toLowerCase().includes("fetch") ? (
+          <GlassCard className="p-3.5 text-[12px] text-sky-200 border-sky-400/25 flex items-center gap-2">
+            <RefreshCw className="h-3.5 w-3.5 animate-spin text-sky-300" />
+            <span>Starting local assistant service… analytics will load automatically in a moment.</span>
+          </GlassCard>
+        ) : err ? (
           <GlassCard className="p-4 text-[12px] text-rose-300 border-rose-400/25">
             {err}
           </GlassCard>
-        )}
+        ) : null}
 
         {clearNotice && (
           <GlassCard className="p-3.5 text-[12px] text-emerald-300 border-emerald-400/25">

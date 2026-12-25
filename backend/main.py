@@ -52,6 +52,7 @@ from backend.router.llm_router import HybridLLMRouter, create_shared_http_client
 from backend.system.bootstrap import (
     delete_piper_voice,
     get_setup_status,
+    pause_job,
     start_download_piper_job,
     start_download_whisper_job,
     start_install_ollama_job,
@@ -1953,6 +1954,13 @@ def create_app(runtime: RuntimeContext | None = None) -> FastAPI:
             return {"deleted": delete_piper_voice(voice_id), "voice_id": voice_id}
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    @app.post("/api/setup/jobs/pause")
+    async def setup_pause_job_api(body: dict[str, Any]) -> dict[str, Any]:
+        key = str(body.get("key") or "").strip()
+        if not key:
+            raise HTTPException(status_code=400, detail="Missing job key")
+        return pause_job(key)
 
     @app.get("/api/media/sessions")
     async def get_media_sessions_api() -> dict[str, Any]:

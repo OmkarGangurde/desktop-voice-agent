@@ -494,8 +494,10 @@ class WhisperTranscriber:
                 from faster_whisper import WhisperModel
 
                 download_root = str(get_settings().models_dir / "whisper")
+                local_dir = get_settings().models_dir / "whisper" / self.model_name
+                model_source = str(local_dir) if (local_dir / "model.bin").exists() else self.model_name
                 self._model = WhisperModel(
-                    self.model_name,
+                    model_source,
                     device="cpu",
                     compute_type="int8",
                     cpu_threads=self.cpu_threads,
