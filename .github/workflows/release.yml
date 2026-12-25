@@ -13,7 +13,12 @@ jobs:
     name: Tests & Type-Check (Windows x64)
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository (SHA-256 compatible)
+        shell: pwsh
+        run: |
+          git clone --depth 1 "https://github.com/${{ github.repository }}.git" .
+          git fetch --depth 1 origin "${{ github.ref }}"
+          git checkout FETCH_HEAD
 
       - uses: actions/setup-python@v5
         with:
@@ -27,7 +32,7 @@ jobs:
         run: |
           python -m venv backend/.venv
           backend/.venv/Scripts/pip install --upgrade pip
-          backend/.venv/Scripts/pip install -r backend/requirements.txt pytest
+          backend/.venv/Scripts/pip install -r backend/requirements.txt
 
       - name: Run pytest
         run: backend/.venv/Scripts/python.exe -m pytest backend/tests -q
@@ -53,7 +58,12 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository (SHA-256 compatible)
+        shell: pwsh
+        run: |
+          git clone --depth 1 "https://github.com/${{ github.repository }}.git" .
+          git fetch --depth 1 origin "${{ github.ref }}"
+          git checkout FETCH_HEAD
 
       - uses: actions/setup-python@v5
         with:
@@ -69,7 +79,7 @@ jobs:
         run: |
           python -m venv backend/.venv
           backend/.venv/Scripts/pip install --upgrade pip
-          backend/.venv/Scripts/pip install -r backend/requirements.txt pyinstaller
+          backend/.venv/Scripts/pip install -r backend/requirements.txt
 
       - name: Build lightweight PyInstaller sidecar (Ollama uses dedicated GPU automatically)
         run: ./scripts/build-sidecar.ps1
