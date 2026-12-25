@@ -66,3 +66,4 @@ desktop.ini
 # IDE / editor local state
 .vscode/settings.json
 .idea/
+*.tsbuildinfo

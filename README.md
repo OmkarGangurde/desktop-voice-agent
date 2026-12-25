@@ -20,6 +20,8 @@
 
 > **Latest Release:** [Download `Mama Voice Assistant_0.3.1_x64-setup.exe`](https://github.com/OmkarGangurde/desktop-voice-agent/releases/latest)
 >
+> Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/) *(pending open-source onboarding; unsigned builds verify via SHA-256 checksum in the meantime)*.
+>
 > *(Repository: `https://github.com/OmkarGangurde/desktop-voice-agent` — also see [All Releases](https://github.com/OmkarGangurde/desktop-voice-agent/releases))*
 
 1. Download **`Mama Voice Assistant_0.3.1_x64-setup.exe`** from the link above.
