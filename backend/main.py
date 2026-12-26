@@ -364,6 +364,7 @@ class RuntimeContext:
         self._hands_free_active: bool = False
         self._last_speaking_end_monotonic: float = 0.0
         self._follow_up_until_monotonic: float = 0.0
+        self._last_whisper_wake_monotonic: float = 0.0
         self._busy_processing: bool = False
         self.speaker._on_speaking_change = self._on_speaking_change
 
@@ -629,10 +630,23 @@ class RuntimeContext:
             follow_up_sec = float(prefs.get("follow_up_window_sec", 10))
             in_follow_up = time.monotonic() < self._follow_up_until_monotonic
 
-            # When the universal mama.onnx neural wake model is loaded and active, it
-            # handles idle wake detection at ~0.1% CPU — never run Whisper on room/TV noise.
+            # Hybrid Tier-1 + Tier-2 wake detection:
+            # 1) mama.onnx runs at ~0.1% CPU on every 80 ms frame (instant trigger when accent matches).
+            # 2) mama.onnx v1 was trained mainly on US synthetic TTS (0.98 on US Ryan vs 0.014 on Indian English),
+            #    so keep a lightweight Whisper fallback strictly for SHORT near-field utterances
+            #    (0.35s - 3.6s, rms >= 0.012, 1.0s cooldown) — skips long TV/YouTube speech & distant noise!
             if wake_enabled and not in_follow_up and self.wake_engine.status.get("loaded"):
-                return
+                dur_s_pre = arr.size / 16000.0
+                rms_pre = float(np.sqrt(np.mean(arr * arr))) if arr.size else 0.0
+                now_m = time.monotonic()
+                if (
+                    dur_s_pre < 0.35
+                    or dur_s_pre > 3.6
+                    or rms_pre < 0.012
+                    or (now_m - self._last_whisper_wake_monotonic) < 1.0
+                ):
+                    return
+                self._last_whisper_wake_monotonic = now_m
 
             # Only show 'thinking' visually when already awake (not during silent wake listening)
             if not wake_enabled or in_follow_up:
