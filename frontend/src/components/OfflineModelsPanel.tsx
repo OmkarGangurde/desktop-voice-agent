@@ -91,6 +91,13 @@ export function OfflineModelsPanel({ compact = false }: { compact?: boolean }) {
     return () => window.clearInterval(t);
   }, [status, load]);
 
+  // Auto-recheck every 2.5s when Ollama is installed locally but still waking up
+  useEffect(() => {
+    if (!status || !status.ollama_installed || status.ollama_running) return;
+    const t = window.setInterval(load, 2500);
+    return () => window.clearInterval(t);
+  }, [status, load]);
+
   const anyRunning = Object.values(status?.jobs ?? {}).some((j) => j.status === "running");
 
   useEffect(() => {
@@ -122,6 +129,9 @@ export function OfflineModelsPanel({ compact = false }: { compact?: boolean }) {
 
   const startOllama = () =>
     runAction("ollama", () => fetch(`${getApiBase()}/api/setup/install-ollama`, { method: "POST" }), "Could not start Ollama installer.");
+
+  const wakeOllamaOnly = () =>
+    runAction("ollama-start", () => fetch(`${getApiBase()}/api/setup/start-ollama`, { method: "POST" }), "Could not start Ollama service.");
 
   const startWhisper = () =>
     runAction("whisper:base", () => fetch(`${getApiBase()}/api/setup/download-whisper`, { method: "POST" }), "Could not start Whisper download.");
@@ -234,8 +244,10 @@ export function OfflineModelsPanel({ compact = false }: { compact?: boolean }) {
               <p className="text-[11px] text-zinc-400">
                 {status?.has_recommended_llm
                   ? `Installed & ready offline (${status.ollama_models.join(", ")})`
+                  : status?.ollama_installed && !status?.ollama_running
+                  ? "Ollama is installed — starting service automatically (takes ~3s)…"
                   : status?.ollama_installed
-                  ? "Ollama installed — click to pull model (resumable)"
+                  ? "Ollama is running — click to download model (resumable)"
                   : "Free private offline AI (auto-installs via winget + pulls model)"}
               </p>
             </div>
@@ -245,6 +257,20 @@ export function OfflineModelsPanel({ compact = false }: { compact?: boolean }) {
             <span className="inline-flex items-center gap-1 text-[11px] px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/25 text-emerald-300">
               <CheckCircle2 className="h-3 w-3" /> Ready
             </span>
+          ) : status?.ollama_installed && !status?.ollama_running && ollamaJob?.status !== "running" ? (
+            <button
+              type="button"
+              onClick={wakeOllamaOnly}
+              disabled={busyKey === "ollama-start"}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[11px] font-medium bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/30 text-sky-200 disabled:opacity-50 cursor-pointer"
+            >
+              {busyKey === "ollama-start" ? (
+                <Loader2 className="h-3 w-3 animate-spin" />
+              ) : (
+                <Play className="h-3 w-3" />
+              )}
+              Start Ollama
+            </button>
           ) : ollamaJob?.status === "running" ? (
             <button
               type="button"

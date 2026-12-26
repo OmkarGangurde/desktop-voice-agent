@@ -61,6 +61,7 @@ from backend.memory.store import (
 from backend.router.llm_router import HybridLLMRouter, create_shared_http_client, is_sensitive_prompt
 from backend.system.bootstrap import (
     delete_piper_voice,
+    ensure_ollama_running_bg,
     get_setup_status,
     pause_job,
     start_download_piper_job,
@@ -628,6 +629,11 @@ class RuntimeContext:
             follow_up_sec = float(prefs.get("follow_up_window_sec", 10))
             in_follow_up = time.monotonic() < self._follow_up_until_monotonic
 
+            # When the universal mama.onnx neural wake model is loaded and active, it
+            # handles idle wake detection at ~0.1% CPU — never run Whisper on room/TV noise.
+            if wake_enabled and not in_follow_up and self.wake_engine.status.get("loaded"):
+                return
+
             # Only show 'thinking' visually when already awake (not during silent wake listening)
             if not wake_enabled or in_follow_up:
                 await self.hub.set_state("thinking", message="Listening…")
@@ -642,8 +648,8 @@ class RuntimeContext:
                 # Wake-word pass: allow short far-field "Mama" even if Whisper tags lang as es/pt/it/fr
                 if (
                     not res.text.strip()
-                    or res.no_speech_prob >= 0.78
-                    or res.avg_logprob < -1.35
+                    or res.no_speech_prob >= 0.65
+                    or res.avg_logprob < -1.10
                     or _has_foreign_garbage_script(res.text)
                     or res.text.strip().lower() in _WHISPER_NOISE_PHRASES
                 ):
@@ -666,7 +672,8 @@ class RuntimeContext:
                     return
 
                 # Optional Personal Voice Match gate (runs < 2 ms locally on CPU)
-                if bool(prefs.get("voice_match_enabled", False)):
+                # Only verify on >= 1.2s phrases; 0.4s single-word "Mama" cannot match a 3s sentence MFCC profile!
+                if bool(prefs.get("voice_match_enabled", False)) and arr.size >= 19200:
                     vm_profile = prefs.get("voice_match_profile")
                     vm_sens = str(prefs.get("voice_match_sensitivity", "balanced"))
                     matched, sim, thr = verify_voice_match(arr, vm_profile, sensitivity=vm_sens)
@@ -831,13 +838,16 @@ class RuntimeContext:
         if not self.compute_setup_gate()["complete"]:
             return
         follow_up_sec = float(self.store.get_preference("follow_up_window_sec", 10))
-        self._follow_up_until_monotonic = time.monotonic() + follow_up_sec
+        deadline = time.monotonic() + follow_up_sec
+        self._follow_up_until_monotonic = deadline
 
         async def _notify() -> None:
             print(f"[Wake-ONNX] INSTANT ACTIVATED score={score:.2f}", flush=True)
             await asyncio.to_thread(play_wake_chime)
-            await self.hub.set_state("listening")
+            await self.hub.set_state("listening", message="Listening…")
             await self.hub.broadcast({"type": "wake_detected", "engine": "openwakeword", "score": round(score, 2)})
+            # ALWAYS auto-return to idle after follow-up window so Mama never stays stuck listening!
+            asyncio.create_task(self._auto_sleep_after_followup(deadline))
 
         asyncio.run_coroutine_threadsafe(_notify(), self._loop)
 
@@ -1571,16 +1581,43 @@ def create_app(runtime: RuntimeContext | None = None) -> FastAPI:
                     ctx.hub.last_status_message = msg
 
             async def _prewarm_engines() -> None:
-                # 1. Pre-load Faster-Whisper model + dummy pass (eliminates first-word cold lag!)
+                # 0. Auto-start already-installed Ollama silently so new users never see false "Offline"
                 try:
-                    import numpy as np
-
-                    await asyncio.to_thread(ctx.transcriber.ensure_loaded)
-                    await asyncio.to_thread(
-                        ctx.transcriber.transcribe_sync,
-                        np.zeros(8000, dtype=np.float32),
-                        wake_check=True,
+                    started = await asyncio.to_thread(ensure_ollama_running_bg)
+                    if started:
+                        await asyncio.sleep(1.5)
+                        await detect_hardware_async(
+                            ollama_url=str(ctx.store.get_preference("ollama_url", "http://localhost:11434")),
+                            force_refresh=True,
+                            client=ctx.http_client,
+                        )
+                        gate = await asyncio.to_thread(ctx.compute_setup_gate)
+                        await ctx.hub.broadcast({"type": "setup_gate", **gate})
+                except Exception:
+                    pass
+                # 0b. Pre-load bundled universal mama.onnx wake-word engine (100% offline, ~2.8 MB)
+                try:
+                    if ctx.wake_engine.available:
+                        await asyncio.to_thread(ctx.wake_engine.ensure_loaded)
+                except Exception:
+                    pass
+                # 1. Pre-load Faster-Whisper ONLY if already downloaded locally (NEVER silently download
+                #    141 MB on a blank laptop before the user clicks Download in Setup!)
+                try:
+                    from backend.system.bootstrap import whisper_base_present
+                    w_dir = get_settings().models_dir / "whisper"
+                    has_local_whisper = whisper_base_present() or (
+                        w_dir.exists() and any(p.stat().st_size > 20_000_000 for p in w_dir.rglob("model.bin"))
                     )
+                    if has_local_whisper:
+                        import numpy as np
+
+                        await asyncio.to_thread(ctx.transcriber.ensure_loaded)
+                        await asyncio.to_thread(
+                            ctx.transcriber.transcribe_sync,
+                            np.zeros(8000, dtype=np.float32),
+                            wake_check=True,
+                        )
                 except Exception:
                     pass
                 # 2. Pre-load local Piper voice (en_US-ryan-medium) if installed (~60 ms instant offline TTS)
@@ -1589,7 +1626,7 @@ def create_app(runtime: RuntimeContext | None = None) -> FastAPI:
                     await asyncio.to_thread(ctx.speaker._piper_fallback._load_voice, path)
                 except Exception:
                     pass
-                # 3. Warm Ollama VRAM (keep_alive: 30m) so first LLM reply is ~180 ms instead of 4s cold reload!
+                # 3. Warm Ollama VRAM (keep_alive: 5m) so first reply is instant, then frees VRAM when idle
                 try:
                     ollama_url = str(ctx.store.get_preference("ollama_url", "http://localhost:11434")).rstrip("/")
                     hw = await detect_hardware_async(ollama_url=ollama_url, client=ctx.http_client)
@@ -1599,7 +1636,7 @@ def create_app(runtime: RuntimeContext | None = None) -> FastAPI:
                             warm_model = "llama3.2:3b" if "llama3.2:3b" in hw.ollama.models else hw.ollama.models[0]
                         await ctx.http_client.post(
                             f"{ollama_url}/api/generate",
-                            json={"model": warm_model, "prompt": "", "keep_alive": "30m"},
+                            json={"model": warm_model, "prompt": "", "keep_alive": "5m"},
                             timeout=25.0,
                         )
                 except Exception:
@@ -2213,6 +2250,11 @@ def create_app(runtime: RuntimeContext | None = None) -> FastAPI:
             {"voice_match_profile": None, "voice_match_enabled": False}
         )
         return {"ok": True, "deleted": True}
+
+    @app.post("/api/setup/start-ollama")
+    async def setup_start_ollama_api() -> dict[str, Any]:
+        started = await asyncio.to_thread(ensure_ollama_running_bg)
+        return {"ok": started}
 
     @app.post("/api/setup/install-ollama")
     async def setup_install_ollama_api() -> dict[str, Any]:

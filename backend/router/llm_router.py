@@ -545,7 +545,7 @@ class HybridLLMRouter:
                 "model": target.model,
                 "messages": ollama_messages,
                 "stream": True,
-                "keep_alive": "30m",
+                "keep_alive": "5m",
                 "options": {
                     "temperature": temperature,
                     "num_predict": min(max_tokens, 180),

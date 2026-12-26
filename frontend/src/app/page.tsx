@@ -153,7 +153,7 @@ export default function HomePage() {
             <span className="tabular-nums">
               {voice.lastLatencyMs !== null
                 ? `${Math.round(voice.lastLatencyMs)} ms TTFT`
-                : `${hardware?.recommended_stt_model ?? "base.en"} int8`}
+                : `${hardware?.recommended_stt_model ?? "base"} int8`}
             </span>
           </div>
           <div className="glass-surface rounded-full px-3.5 py-1.5 text-[12px] text-zinc-300">

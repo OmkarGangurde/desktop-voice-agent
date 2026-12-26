@@ -52,15 +52,20 @@ class OpenWakeWordEngine:
         self,
         model_path: Path | None = None,
         *,
-        threshold: float = 0.52,
-        cooldown_sec: float = 1.4,
+        threshold: float = 0.62,
+        patience_frames: int = 2,
+        patience_floor: float = 0.48,
+        cooldown_sec: float = 1.6,
     ) -> None:
         self.model_path = model_path if model_path is not None else find_mama_wakeword_model()
         self.threshold = threshold
+        self.patience_frames = max(1, patience_frames)
+        self.patience_floor = patience_floor
         self.cooldown_sec = cooldown_sec
         self._model: Any = None
         self._key_name: str | None = None
         self._buf = np.zeros(0, dtype=np.float32)
+        self._streak = 0
         self._last_trigger = 0.0
         self._lock = threading.Lock()
         self._load_error: str | None = None
@@ -113,6 +118,7 @@ class OpenWakeWordEngine:
     def reset(self) -> None:
         with self._lock:
             self._buf = np.zeros(0, dtype=np.float32)
+            self._streak = 0
             if self._model is not None:
                 try:
                     self._model.reset()
@@ -146,8 +152,19 @@ class OpenWakeWordEngine:
                 if score > max_score:
                     max_score = score
                 now = time.monotonic()
-                if score >= self.threshold and (now - self._last_trigger) >= self.cooldown_sec:
+                # Debounce: require 2 consecutive 80 ms frames >= patience_floor (or a very strong peak >= 0.85)
+                # so single-frame clicks, coughs, and door thumps NEVER trigger false wakes!
+                if score >= self.patience_floor:
+                    self._streak += 1
+                else:
+                    self._streak = 0
+                is_hit = (
+                    (score >= self.threshold and self._streak >= self.patience_frames)
+                    or score >= 0.88
+                )
+                if is_hit and (now - self._last_trigger) >= self.cooldown_sec:
                     self._last_trigger = now
+                    self._streak = 0
                     triggered = True
                     try:
                         self._model.reset()

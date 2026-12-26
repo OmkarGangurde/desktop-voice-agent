@@ -597,6 +597,28 @@ def start_download_whisper_job() -> dict[str, Any]:
     return {"started": True, "key": key}
 
 
+def ensure_ollama_running_bg() -> bool:
+    """Silently start ``ollama serve`` in the background if installed but not yet listening."""
+    running, _ = _probe_ollama_models_sync()
+    if running:
+        return True
+    exe = _find_ollama_exe()
+    if not exe:
+        return False
+    flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
+    try:
+        subprocess.Popen(
+            [exe, "serve"],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            stdin=subprocess.DEVNULL,
+            creationflags=flags,
+        )
+        return True
+    except Exception:
+        return False
+
+
 def start_install_ollama_job(model: str = "llama3.2:3b") -> dict[str, Any]:
     key = "ollama"
     if _is_job_running(key):

@@ -443,12 +443,12 @@ def detect_hardware(
 
     if not force_refresh and ttl > 0:
         with _cache_lock:
-            if (
-                _cached_profile is not None
-                and _cached_url == target_url
-                and (now - _cached_monotonic) < ttl
-            ):
-                return _cached_profile
+            if _cached_profile is not None and _cached_url == target_url:
+                # Never cache "Ollama offline" for 30s — re-probe every 3s so cold-starting
+                # Ollama flips Online almost immediately in the dashboard!
+                eff_ttl = ttl if _cached_profile.ollama.reachable else min(3.0, ttl)
+                if (now - _cached_monotonic) < eff_ttl:
+                    return _cached_profile
 
     ollama = probe_ollama(url=target_url, timeout_sec=settings.ollama_timeout_sec)
     profile = _build_profile(ollama, target_url)
@@ -475,12 +475,12 @@ async def detect_hardware_async(
 
     if not force_refresh and ttl > 0:
         with _cache_lock:
-            if (
-                _cached_profile is not None
-                and _cached_url == target_url
-                and (now - _cached_monotonic) < ttl
-            ):
-                return _cached_profile
+            if _cached_profile is not None and _cached_url == target_url:
+                # Never cache "Ollama offline" for 30s — re-probe every 3s so cold-starting
+                # Ollama flips Online almost immediately in the dashboard!
+                eff_ttl = ttl if _cached_profile.ollama.reachable else min(3.0, ttl)
+                if (now - _cached_monotonic) < eff_ttl:
+                    return _cached_profile
 
     ollama_task = probe_ollama_async(
         url=target_url,

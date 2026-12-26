@@ -68,6 +68,7 @@ export default function SettingsPage() {
   const [draftSpeed, setDraftSpeed] = useState<number | null>(null);
   const [draftPitch, setDraftPitch] = useState<number | null>(null);
   const [gpuBusy, setGpuBusy] = useState(false);
+  const [rescanning, setRescanning] = useState(false);
   const [searchKeys, setSearchKeys] = useState<
     Array<{ provider: string; label: string; configured: boolean; preview: string | null }>
   >([]);
@@ -78,7 +79,7 @@ export default function SettingsPage() {
   >({});
 
   const refreshSearchKeys = () => {
-    fetch(`${getApiBase()}/api/search/keys`)
+    return fetch(`${getApiBase()}/api/search/keys`)
       .then((r) => r.json())
       .then((d) => {
         if (Array.isArray(d?.keys)) setSearchKeys(d.keys);
@@ -87,7 +88,7 @@ export default function SettingsPage() {
   };
 
   const refreshExtStatus = () => {
-    fetch(`${getApiBase()}/api/media/browser/status`)
+    return fetch(`${getApiBase()}/api/media/browser/status`)
       .then((r) => r.json())
       .then((d) => setExtStatus(d))
       .catch(() => {});
@@ -204,14 +205,37 @@ export default function SettingsPage() {
     }
   };
 
-  useEffect(() => {
-    fetch(`${getApiBase()}/api/voice/packs`)
+  const refreshVoicePacks = () => {
+    return fetch(`${getApiBase()}/api/voice/packs`)
       .then((r) => r.json())
       .then((d) => {
         if (Array.isArray(d?.packs)) setVoicePacks(d.packs);
       })
       .catch(() => {});
+  };
+
+  useEffect(() => {
+    refreshVoicePacks();
   }, []);
+
+  const handleRescan = async () => {
+    if (rescanning) return;
+    setRescanning(true);
+    setVaultError(null);
+    try {
+      await Promise.all([
+        refreshAll(true),
+        Promise.resolve(refreshSearchKeys()),
+        Promise.resolve(refreshExtStatus()),
+        refreshVoicePacks(),
+      ]);
+      flashSaved("Rescanned hardware, models, keys & extension");
+    } catch (err) {
+      setVaultError(err instanceof Error ? err.message : "Rescan failed");
+    } finally {
+      setRescanning(false);
+    }
+  };
 
   const previewVoice = async (voiceId: string) => {
     setPreviewing(voiceId);
@@ -315,10 +339,12 @@ export default function SettingsPage() {
             )}
             <button
               type="button"
-              onClick={() => refreshAll(true)}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12px] bg-white/8 hover:bg-white/14 border border-white/10 text-zinc-200 transition cursor-pointer"
+              onClick={handleRescan}
+              disabled={rescanning}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12px] bg-white/8 hover:bg-white/14 border border-white/10 text-zinc-200 transition cursor-pointer disabled:opacity-60 disabled:cursor-wait"
             >
-              <RefreshCw className="h-3.5 w-3.5" /> Rescan
+              <RefreshCw className={`h-3.5 w-3.5 ${rescanning ? "animate-spin" : ""}`} />
+              {rescanning ? "Scanning…" : "Rescan"}
             </button>
           </div>
         </div>

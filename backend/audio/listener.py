@@ -819,9 +819,9 @@ class VoiceListener:
             return
 
         # Optional ultra-fast (< 120 ms, < 0.5% CPU) frame-by-frame mama.onnx KWS
+        # Runs EVEN while _recording is True so "Mama, what's the time?" in one breath triggers instantly!
         if (
             self._wake_engine is not None
-            and not self._recording
             and not self._assistant_speaking
             and getattr(self._wake_engine, "available", False)
         ):

@@ -24,6 +24,15 @@ def _ensure_stdio_for_noconsole() -> Path | None:
     base = Path(os.environ.get("LOCALAPPDATA") or Path.home()) / "VoiceAgentDesktop" / "logs"
     base.mkdir(parents=True, exist_ok=True)
     log_path = base / "sidecar.log"
+    # Keep packaged .exe logs bounded (rotate at 2 MB -> sidecar.log.1)
+    try:
+        if log_path.exists() and log_path.stat().st_size > 2_000_000:
+            backup = base / "sidecar.log.1"
+            if backup.exists():
+                backup.unlink(missing_ok=True)
+            log_path.rename(backup)
+    except OSError:
+        pass
     handle = open(log_path, "a", encoding="utf-8", buffering=1)  # noqa: SIM115
     if sys.stdout is None:
         sys.stdout = handle

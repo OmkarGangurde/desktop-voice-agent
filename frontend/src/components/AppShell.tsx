@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { AlertTriangle, ArrowUpCircle, BarChart3, Mic, Settings, ShieldCheck, Sparkles, Wrench } from "lucide-react";
@@ -51,6 +51,17 @@ export function AppShell({
   const voice = useAppVoice();
   const { settings, updateSettings } = useAppSettings();
   const { update, showBanner, installUpdate } = useUpdate();
+  const [bootGrace, setBootGrace] = useState(true);
+
+  // During cold launch (first ~12s), show calm "Starting…" instead of alarming "Offline"
+  useEffect(() => {
+    if (connected) {
+      setBootGrace(false);
+      return;
+    }
+    const t = window.setTimeout(() => setBootGrace(false), 12000);
+    return () => window.clearTimeout(t);
+  }, [connected]);
 
   const normalizedRoute = pathname === "/" ? "/" : pathname.replace(/\/$/, "");
   const isOnboardingRoute = normalizedRoute === "/onboarding";
@@ -161,16 +172,24 @@ export function AppShell({
             </button>
             <span
               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-medium bg-white/5 border border-white/8 text-zinc-300"
-              title={connected ? "Connected to FastAPI sidecar" : "Sidecar offline"}
+              title={
+                connected
+                  ? "Connected to local Mama engine"
+                  : bootGrace
+                  ? "Starting local Mama engine…"
+                  : "Local Mama engine is offline"
+              }
             >
               <span
                 className={`h-1.5 w-1.5 rounded-full ${
                   connected
                     ? "bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]"
+                    : bootGrace
+                    ? "bg-amber-400 animate-pulse"
                     : "bg-zinc-500"
                 }`}
               />
-              {connected ? "Live" : "Offline"}
+              {connected ? "Live" : bootGrace ? "Starting…" : "Offline"}
             </span>
           </div>
         </div>

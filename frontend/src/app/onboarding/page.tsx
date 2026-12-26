@@ -84,6 +84,7 @@ export default function OnboardingPage() {
       const id = window.setInterval(checkExt, 8000);
       return () => window.clearInterval(id);
     } else if (step === 4) {
+      refreshAll(false);
       loadSearchKeys();
     }
   }, [step]);
