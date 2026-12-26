@@ -5,9 +5,10 @@ import React, { createContext, useCallback, useContext, useEffect, useRef, useSt
 interface AvailableUpdate {
   version: string;
   body: string;
-  downloadAndInstall: (
+  download: (
     onEvent?: (ev: { event: string; data?: { contentLength?: number; chunkLength?: number } }) => void
   ) => Promise<void>;
+  install: (options?: { restartAfterInstall?: boolean }) => Promise<void>;
 }
 
 interface UpdateContextValue {
@@ -62,7 +63,8 @@ export function UpdateProvider({ children }: { children: React.ReactNode }) {
         setUpdate({
           version: found.version,
           body: found.body || "",
-          downloadAndInstall: found.downloadAndInstall.bind(found),
+          download: found.download.bind(found),
+          install: found.install.bind(found),
         });
       }
     } catch {
@@ -90,14 +92,8 @@ export function UpdateProvider({ children }: { children: React.ReactNode }) {
     let total = 0;
     let received = 0;
     try {
-      // Terminate Python sidecar first so NSIS never hits locked VCOMP140.DLL / MSVCP140_1.dll
-      if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
-        try {
-          const { invoke } = await import("@tauri-apps/api/core");
-          await invoke("prepare_for_update");
-        } catch {}
-      }
-      await update.downloadAndInstall((ev) => {
+      // 1. Download FIRST while Mama stays 100% online & usable!
+      await update.download((ev) => {
         if (ev.event === "Started" && ev.data?.contentLength) {
           total = ev.data.contentLength;
         } else if (ev.event === "Progress" && ev.data?.chunkLength) {
@@ -107,8 +103,15 @@ export function UpdateProvider({ children }: { children: React.ReactNode }) {
           setProgress(100);
         }
       });
-      const { relaunch } = await import("@tauri-apps/plugin-process");
-      await relaunch();
+      // 2. Now stop the Python sidecar & wait until zero processes hold vcruntime140.dll
+      if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+        try {
+          const { invoke } = await import("@tauri-apps/api/core");
+          await invoke("prepare_for_update");
+        } catch {}
+      }
+      // 3. Run the Windows installer (auto-relaunches updated app cleanly)
+      await update.install({ restartAfterInstall: true });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Update failed. Please retry.");
       setInstalling(false);

@@ -211,7 +211,7 @@ _DATE_RE = re.compile(
     re.IGNORECASE,
 )
 _TIME_RE = re.compile(
-    r"^(?:hey[,\s]+|please\s+)?(?:what(?:'s|\s+is)?\s+)?(?:the\s+)?(?:current\s+)?time(?:\s+(?:is\s+it|right\s+now|now))?[.!?]*$",
+    r"^(?:hey[,\s]+|please\s+)?(?:what(?:'s|\s+is)?\s+)?(?:the\s+)?(?:current\s+)?time(?:\s+(?:is\s+it|right\s+now|now|and\s+\w+))?[.!?]*$",
     re.IGNORECASE,
 )
 

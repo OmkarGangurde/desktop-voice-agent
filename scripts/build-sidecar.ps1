@@ -37,6 +37,7 @@ try {
         --exclude-module pytest `
         --collect-data pysilero_vad `
         --collect-data openwakeword `
+        --collect-data piper_tts `
         --add-data "$ModelsDir;backend/models" `
         --hidden-import keyring.backends.Windows `
         --hidden-import uvicorn.logging `
@@ -85,6 +86,12 @@ $forbidden = Get-ChildItem -Recurse $DistDir -File | Where-Object {
 }
 if ($forbidden) {
     Write-Error "Forbidden GPU DLLs found in bundle:`n$($forbidden.FullName -join "`n")"
+    exit 1
+}
+
+$espeakPhontab = Join-Path $DistDir "_internal\piper_tts\espeak-ng-data\phontab"
+if (-not (Test-Path $espeakPhontab)) {
+    Write-Error "Missing Piper espeak-ng-data\phontab at $espeakPhontab — offline TTS would crash!"
     exit 1
 }
 

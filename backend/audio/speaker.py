@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import io
 import re
+import sys
 import threading
 import time
 import uuid
@@ -360,11 +361,27 @@ class PiperTTSBackend(TTSBackend):
             if cached is not None:
                 return cached
             try:
+                import piper_tts
                 from piper_tts import PiperVoice
             except ImportError:
+                import piper as piper_tts
                 from piper import PiperVoice
 
-            loaded = PiperVoice.load(key)
+            # Explicitly locate espeak-ng-data in both dev (.venv) and frozen PyInstaller bundles.
+            # Guard before calling into C++ espeak-ng, which calls abort() if phontab is missing!
+            espeak_candidates: list[Path] = []
+            meipass = getattr(sys, "_MEIPASS", None)
+            if meipass:
+                espeak_candidates.append(Path(meipass) / "piper_tts" / "espeak-ng-data")
+            if getattr(piper_tts, "__file__", None):
+                espeak_candidates.append(Path(piper_tts.__file__).parent / "espeak-ng-data")
+            espeak_dir = next((d for d in espeak_candidates if (d / "phontab").is_file()), None)
+            if espeak_dir is None:
+                raise FileNotFoundError(
+                    "Piper espeak-ng-data/phontab missing in bundle; skipping offline Piper to prevent crash."
+                )
+
+            loaded = PiperVoice.load(key, espeak_data_dir=espeak_dir)
             self._voice_cache[key] = loaded
             return loaded
 

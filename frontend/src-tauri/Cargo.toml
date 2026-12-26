@@ -1,6 +1,6 @@
 [package]
 name = "voice-agent-desktop"
-version = "0.3.5"
+version = "0.3.6"
 description = "Mama — Portable Apple-inspired Windows voice & computer-use assistant"
 edition = "2021"
 

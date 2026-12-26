@@ -6,9 +6,9 @@
 
 <p align="center">
   <a href="https://github.com/OmkarGangurde/desktop-voice-agent/releases/latest">
-    <img alt="Download Windows x64" src="https://img.shields.io/badge/Download-Windows%20x64%20(v0.3.5)-0ea5e9?style=for-the-badge&logo=windows" />
+    <img alt="Download Windows x64" src="https://img.shields.io/badge/Download-Windows%20x64%20(v0.3.6)-0ea5e9?style=for-the-badge&logo=windows" />
   </a>
-  <img alt="Version" src="https://img.shields.io/badge/version-0.3.5-10b981?style=for-the-badge" />
+  <img alt="Version" src="https://img.shields.io/badge/version-0.3.6-10b981?style=for-the-badge" />
   <img alt="Tests" src="https://img.shields.io/badge/tests-84%20passed-22c55e?style=for-the-badge" />
   <img alt="Tools" src="https://img.shields.io/badge/PC%20tools-46%20registered-f59e0b?style=for-the-badge" />
   <img alt="Offline First" src="https://img.shields.io/badge/AI-Offline--First%20(Ollama%20%2B%20Gemini%20Fallback)-8b5cf6?style=for-the-badge" />
@@ -19,13 +19,13 @@
 
 ## Install (Windows x64)
 
-> **Latest Release:** [Download `Mama Voice Assistant_0.3.5_x64-setup.exe`](https://github.com/OmkarGangurde/desktop-voice-agent/releases/latest)
+> **Latest Release:** [Download `Mama Voice Assistant_0.3.6_x64-setup.exe`](https://github.com/OmkarGangurde/desktop-voice-agent/releases/latest)
 >
 > Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/) *(pending open-source onboarding; unsigned builds verify via SHA-256 checksum in the meantime)*.
 >
 > *(Repository: `https://github.com/OmkarGangurde/desktop-voice-agent` — see [All Releases](https://github.com/OmkarGangurde/desktop-voice-agent/releases))*
 
-1. Download **`Mama Voice Assistant_0.3.5_x64-setup.exe`** from the link above.
+1. Download **`Mama Voice Assistant_0.3.6_x64-setup.exe`** from the link above.
 2. Run the installer. *(If Windows SmartScreen shows "Windows protected your PC" on an unsigned build, click **More info → Run anyway** — see [Code Signing & Security](#code-signing--security).)*
 3. Mama launches directly into the **top-center Dynamic Island pill** and displays **`Setup required`** until the first-run verification gate passes. Click it to complete the 4-step **Setup** wizard:
    - **Step 1 — Offline Models (Resumable):** Install **Ollama + `llama3.2:3b` / `1b`** (auto-sized to your RAM/GPU), **Whisper `base`** STT, and **Piper ONNX** offline voice packs (EN / हिन्दी / मराठी / తెలుగు).
@@ -149,7 +149,7 @@ Every tool runs through `ToolRegistry` with per-category risk tiers (`auto`, `as
 
 | Platform / Arch | Status | Notes |
 | --- | --- | --- |
-| **Windows 10/11 `x64`** | **Production Ready (`v0.3.5`)** | Signed auto-updating NSIS installer + bundled `mama.onnx` + MV3 extension |
+| **Windows 10/11 `x64`** | **Production Ready (`v0.3.6`)** | Signed auto-updating NSIS installer + bundled `mama.onnx` + MV3 extension |
 | **Windows 11 `ARM64`** | **Planned** | Requires native `windows-11-arm` CI runner for Python C/ONNX wheels |
 | **Linux (`x64`)** | **Roadmap** | Core API/UI portable; OS layer needs `playerctl`, `pactl`, `libsecret`, `xdotool` |
 
@@ -207,7 +207,7 @@ cd frontend
 npx tauri build
 ```
 
-Output installer: `frontend/src-tauri/target/release/bundle/nsis/Mama Voice Assistant_0.3.5_x64-setup.exe`.
+Output installer: `frontend/src-tauri/target/release/bundle/nsis/Mama Voice Assistant_0.3.6_x64-setup.exe`.
 
 ### Retraining `mama.onnx` (Optional)
 Open [scripts/train_mama_wakeword.ipynb](scripts/train_mama_wakeword.ipynb) in Google Colab (**T4 GPU → Run all**), download `mama.onnx`, and drop it into `backend/models/mama.onnx`. It is speaker-independent (works for all voices across every install).

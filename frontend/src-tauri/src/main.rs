@@ -91,7 +91,25 @@ fn prepare_for_update(app: tauri::AppHandle) -> bool {
             .args(["/IM", "voice-agent-backend.exe", "/T", "/F"])
             .creation_flags(CREATE_NO_WINDOW)
             .status();
-        std::thread::sleep(Duration::from_millis(450));
+        // Wait until Windows actually removes the sidecar & releases vcruntime140.dll handles
+        for _ in 0..10 {
+            let running = Command::new("tasklist")
+                .args(["/FI", "IMAGENAME eq voice-agent-backend.exe", "/NH"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .output()
+                .ok()
+                .map(|o| String::from_utf8_lossy(&o.stdout).to_lowercase().contains("voice-agent-backend.exe"))
+                .unwrap_or(false);
+            if !running {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(400));
+            let _ = Command::new("taskkill")
+                .args(["/IM", "voice-agent-backend.exe", "/T", "/F"])
+                .creation_flags(CREATE_NO_WINDOW)
+                .status();
+        }
+        std::thread::sleep(Duration::from_millis(600));
     }
     true
 }

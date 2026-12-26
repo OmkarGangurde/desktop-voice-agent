@@ -158,6 +158,15 @@ export function useVoiceWS(): VoiceWSController {
       ws.onclose = () => {
         if (unmounted.current) return;
         setConnected(false);
+        setLiveState("idle");
+        setPartialTranscript("");
+        setToolLabel(null);
+        setAudioLevel(0);
+        setMessages((prev) =>
+          prev.some((m) => m.streaming)
+            ? prev.map((m) => (m.streaming ? { ...m, streaming: false } : m))
+            : prev
+        );
         wsRef.current = null;
         scheduleReconnect();
       };
