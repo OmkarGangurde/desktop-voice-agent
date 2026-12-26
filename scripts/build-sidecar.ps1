@@ -9,6 +9,7 @@ $BackendDir = Join-Path $RepoRoot "backend"
 $VenvPy = Join-Path $BackendDir ".venv\Scripts\python.exe"
 $DistDir = Join-Path $BackendDir "dist\voice-agent-backend"
 $BuildDir = Join-Path $BackendDir "build"
+$ModelsDir = Join-Path $BackendDir "models"
 
 if (-not (Test-Path $VenvPy)) {
     Write-Error "backend\.venv not found. Run .\scripts\setup-env.ps1 -Profile full first."
@@ -36,6 +37,7 @@ try {
         --exclude-module pytest `
         --collect-data pysilero_vad `
         --collect-data openwakeword `
+        --add-data "$ModelsDir;backend/models" `
         --hidden-import keyring.backends.Windows `
         --hidden-import uvicorn.logging `
         --hidden-import uvicorn.protocols.http.httptools_impl `
@@ -59,6 +61,12 @@ try {
         --hidden-import backend.system.media_session `
         --hidden-import backend.system.browser_bridge `
         --hidden-import backend.system.bootstrap `
+        --hidden-import backend.system.phone_link `
+        --hidden-import backend.system.phone_watcher `
+        --hidden-import backend.system.whatsapp `
+        --hidden-import backend.audio.chime `
+        --hidden-import backend.audio.wakeword `
+        --hidden-import backend.audio.voice_match `
         --hidden-import backend.memory.analytics `
         --hidden-import backend.memory.knowledge `
         --hidden-import backend.tools.desktop_agent `

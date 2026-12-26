@@ -20,6 +20,7 @@ import { AppShell } from "@/components/AppShell";
 import { ApiKeyGuideModal, KEY_GUIDES, KeyGuideSpec } from "@/components/ApiKeyGuideModal";
 import { GlassCard } from "@/components/GlassCard";
 import { OfflineModelsPanel } from "@/components/OfflineModelsPanel";
+import { VoiceMatchCard } from "@/components/VoiceMatchCard";
 import { useAppSettings, useAppVoice } from "@/components/AppDataProvider";
 import {
   IslandPosition,
@@ -632,8 +633,8 @@ export default function SettingsPage() {
               <div className="grid grid-cols-3 gap-1 rounded-full bg-black/40 border border-white/8 p-1">
                 {(
                   [
-                    ["auto_hybrid", "Hybrid"],
-                    ["force_local", "Local Only"],
+                    ["auto_hybrid", "Local-First"],
+                    ["force_local", "Offline Only"],
                     ["cloud_first", "Cloud First"],
                   ] as Array<[RoutingMode, string]>
                 ).map(([val, label]) => (
@@ -652,8 +653,31 @@ export default function SettingsPage() {
                 ))}
               </div>
               <p className="text-[11px] text-zinc-500">
-                Hybrid uses local Ollama first (free &amp; private) and escalates to Gemini only for complex tasks or when Ollama is offline.
+                <strong className="text-zinc-300">Local-First</strong> handles every task on local Ollama (0 API cost). Gemini is strictly a last-resort fallback if Ollama is offline or you say &ldquo;ask Gemini&rdquo;.
               </p>
+              <label className="flex items-center justify-between pt-1 text-[11px] text-zinc-300 cursor-pointer">
+                <span>Allow auto-escalation to Gemini for complex prompts</span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={Boolean(settings?.auto_cloud_escalate)}
+                  onClick={() =>
+                    applySetting(
+                      { auto_cloud_escalate: !settings?.auto_cloud_escalate },
+                      "Cloud escalation updated"
+                    )
+                  }
+                  className={`h-5 w-9 rounded-full p-0.5 transition cursor-pointer shrink-0 ml-2 ${
+                    settings?.auto_cloud_escalate ? "bg-sky-500" : "bg-white/15"
+                  }`}
+                >
+                  <span
+                    className={`block h-4 w-4 rounded-full bg-white transition-transform ${
+                      settings?.auto_cloud_escalate ? "translate-x-4" : "translate-x-0"
+                    }`}
+                  />
+                </button>
+              </label>
             </div>
 
             <div className="rounded-xl bg-black/35 border border-white/8 p-3 text-[12px] space-y-1.5 text-zinc-300">
@@ -879,14 +903,14 @@ export default function SettingsPage() {
             <div className="space-y-1">
               <label className="text-[12px] text-zinc-400">TTS Engine</label>
               <select
-                value={settings?.tts_engine ?? "edge_tts"}
+                value={settings?.tts_engine ?? "piper"}
                 onChange={(e) =>
                   applySetting({ tts_engine: e.target.value as TtsEngine }, "TTS updated")
                 }
                 className="w-full rounded-lg bg-zinc-950/80 border border-white/10 px-2.5 py-1.5 text-[12px] text-zinc-100"
               >
-                <option value="edge_tts">Edge Multilingual HD (Online, Recommended)</option>
-                <option value="piper">Piper (Offline CPU — auto-fallback if no .onnx model)</option>
+                <option value="piper">Local Offline Voices (Piper ONNX — Instant, Default)</option>
+                <option value="edge_tts">Cloud HD (Edge-TTS — Optional, Internet Required)</option>
               </select>
             </div>
 
@@ -964,17 +988,17 @@ export default function SettingsPage() {
           </GlassCard>
         </div>
 
-        {/* Modern HD Voice Packs Gallery */}
+        {/* Optional Cloud HD Voice Packs Gallery */}
         <GlassCard className="p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Volume2 className="h-4 w-4 text-emerald-400" />
+              <Volume2 className="h-4 w-4 text-sky-400" />
               <h2 className="text-[15px] font-medium text-white">
-                Voice Packs (Natural Multilingual HD)
+                Optional Cloud HD Voices (Edge-TTS · Internet Required)
               </h2>
             </div>
             <span className="text-[11px] text-zinc-400">
-              Auto-matches spoken language: EN → Ava · हिन्दी → Swara · मराठी → Aarohi · తెలుగు → Shruti
+              Fallback/opt-in only — offline EN/HI/MR/TE Piper packs live in Offline Mode Downloads below.
             </span>
           </div>
 
@@ -1091,6 +1115,8 @@ export default function SettingsPage() {
             </button>
           </div>
         </GlassCard>
+
+        <VoiceMatchCard />
       </div>
       <ApiKeyGuideModal guide={activeGuide} onClose={() => setActiveGuide(null)} />
     </AppShell>

@@ -300,6 +300,17 @@ export default function AnalyticsPage() {
           </GlassCard>
         )}
 
+        {/* Empty state for clean installs with zero logged turns */}
+        {data && data.kpis.total_turns === 0 && !loading && (
+          <GlassCard className="p-8 text-center space-y-2 border-white/10">
+            <Activity className="h-7 w-7 text-sky-400/80 mx-auto" />
+            <h2 className="text-[16px] font-semibold text-white">No data yet</h2>
+            <p className="text-[12px] text-zinc-400 max-w-md mx-auto">
+              Clean install ready! Say <strong className="text-zinc-200">&ldquo;Mama&rdquo;</strong> or type a command in Session to start tracking live response speeds, AI routing, hardware load, and action history.
+            </p>
+          </GlassCard>
+        )}
+
         {/* Friendly Summary Banner with non-blocking Loading Skeleton */}
         <GlassCard className="p-4 flex items-start gap-3 border-sky-400/20">
           <Sparkles className={`h-4 w-4 text-sky-400 shrink-0 mt-0.5 ${narrativeLoading ? "animate-pulse" : ""}`} />

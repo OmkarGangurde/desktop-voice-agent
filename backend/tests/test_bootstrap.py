@@ -22,8 +22,10 @@ def test_setup_status_shape() -> None:
     assert "ollama_installed" in st
     assert "ollama_running" in st
     assert "whisper_base_present" in st
+    assert "wakeword_model_present" in st
     assert "piper_voices" in st
-    assert len(st["piper_voices"]) == 4
+    assert len(st["piper_voices"]) == 9
+    assert {v["lang"] for v in st["piper_voices"]} == {"en", "hi", "mr", "te"}
     assert isinstance(st["jobs"], dict)
 
 

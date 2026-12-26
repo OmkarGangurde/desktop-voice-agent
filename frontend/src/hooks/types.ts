@@ -102,6 +102,7 @@ export interface HardwareProfile {
 
 export interface AppSettings {
   routing_mode: RoutingMode;
+  auto_cloud_escalate?: boolean;
   fallback_order: ProviderId[];
   ollama_url: string;
   preferred_local_model: string | null;
@@ -227,6 +228,27 @@ export interface ReminderCountdown {
   id: number | null;
   text: string;
   due_ts: number;
+}
+
+export interface PhoneEvent {
+  id: string;
+  kind: "call" | "message" | "notification";
+  platform: "android" | "iphone" | "phone_link";
+  sender: string;
+  preview: string;
+  app: string;
+  number?: string;
+  ts: number;
+}
+
+export interface SetupGate {
+  complete: boolean;
+  onboarding_completed: boolean;
+  ai_ready: boolean;
+  stt_ready: boolean;
+  voice_ready: boolean;
+  missing: string[];
+  message: string;
 }
 
 export function getApiBase(): string {

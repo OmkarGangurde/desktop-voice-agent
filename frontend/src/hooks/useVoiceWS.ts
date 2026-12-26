@@ -7,8 +7,10 @@ import {
   ConfirmRequest,
   LiveToast,
   MediaState,
+  PhoneEvent,
   ReminderCountdown,
   RoutingMode,
+  SetupGate,
   SystemAudioState,
   VoiceState,
   getApiBase,
@@ -32,7 +34,14 @@ export interface VoiceWSController {
   mediaState: MediaState;
   systemAudio: SystemAudioState;
   liveToast: LiveToast | null;
+  phoneEvent: PhoneEvent | null;
+  dismissPhoneEvent: () => void;
+  answerPhoneCall: () => void;
+  declinePhoneCall: () => void;
+  callPhone: (target: string) => void;
+  openPhoneLink: () => void;
   reminderCountdown: ReminderCountdown | null;
+  setupGate: SetupGate | null;
   pttStart: () => void;
   pttStop: (text?: string) => void;
   bargeIn: () => void;
@@ -113,8 +122,11 @@ export function useVoiceWS(): VoiceWSController {
     muted: false,
   });
   const [liveToast, setLiveToast] = useState<LiveToast | null>(null);
+  const [setupGate, setSetupGate] = useState<SetupGate | null>(null);
+  const [phoneEvent, setPhoneEvent] = useState<PhoneEvent | null>(null);
   const [reminderCountdown, setReminderCountdown] = useState<ReminderCountdown | null>(null);
   const toastTimer = useRef<number | null>(null);
+  const phoneTimer = useRef<number | null>(null);
 
   const sendJson = useCallback((payload: Record<string, unknown>) => {
     const ws = wsRef.current;
@@ -298,6 +310,24 @@ export function useVoiceWS(): VoiceWSController {
           toastTimer.current = window.setTimeout(() => {
             setLiveToast((cur) => (cur && cur.id === id ? null : cur));
           }, duration);
+        } else if (type === "phone_event") {
+          const ev: PhoneEvent = {
+            id: String(msg.id || Date.now()),
+            kind: (String(msg.kind || "notification") as PhoneEvent["kind"]),
+            platform: (String(msg.platform || "phone_link") as PhoneEvent["platform"]),
+            sender: String(msg.sender || "Phone"),
+            preview: String(msg.preview || ""),
+            app: String(msg.app || "Phone Link"),
+            number: typeof msg.number === "string" ? msg.number : "",
+            ts: Number(msg.ts || Date.now() / 1000),
+          };
+          setPhoneEvent(ev);
+          if (phoneTimer.current !== null) window.clearTimeout(phoneTimer.current);
+          // Auto-hide smoothly: calls 15s, messages 6s, general Windows/app notifications 4.5s
+          const ttl = ev.kind === "call" ? 15000 : ev.kind === "message" ? 6000 : 4500;
+          phoneTimer.current = window.setTimeout(() => {
+            setPhoneEvent((cur) => (cur && cur.id === ev.id ? null : cur));
+          }, ttl);
         } else if (type === "reminder_countdown") {
           if (msg.active) {
             setReminderCountdown({
@@ -322,6 +352,20 @@ export function useVoiceWS(): VoiceWSController {
               streaming: false,
             },
           ]);
+        } else if (type === "setup_gate" || type === "setup_required") {
+          const gate: SetupGate = {
+            complete: Boolean(msg.complete),
+            onboarding_completed: Boolean(msg.onboarding_completed),
+            ai_ready: Boolean(msg.ai_ready),
+            stt_ready: Boolean(msg.stt_ready),
+            voice_ready: Boolean(msg.voice_ready),
+            missing: Array.isArray(msg.missing) ? msg.missing.map(String) : [],
+            message: String(msg.message || ""),
+          };
+          setSetupGate(gate);
+          if (type === "setup_required") {
+            setStatusMessage(gate.message || "Complete setup to start Mama.");
+          }
         } else if (type === "error") {
           setStatusMessage(String(msg.message || "Unexpected error"));
           setLiveState("error");
@@ -461,6 +505,36 @@ export function useVoiceWS(): VoiceWSController {
     fetch(`${getApiBase()}/api/quick/show-desktop`, { method: "POST" }).catch(() => {});
   }, []);
 
+  const dismissPhoneEvent = useCallback(() => {
+    if (phoneTimer.current !== null) {
+      window.clearTimeout(phoneTimer.current);
+      phoneTimer.current = null;
+    }
+    setPhoneEvent(null);
+  }, []);
+
+  const answerPhoneCall = useCallback(() => {
+    dismissPhoneEvent();
+    fetch(`${getApiBase()}/api/phone/call-action/answer`, { method: "POST" }).catch(() => {});
+  }, [dismissPhoneEvent]);
+
+  const declinePhoneCall = useCallback(() => {
+    dismissPhoneEvent();
+    fetch(`${getApiBase()}/api/phone/call-action/decline`, { method: "POST" }).catch(() => {});
+  }, [dismissPhoneEvent]);
+
+  const callPhone = useCallback((target: string) => {
+    fetch(`${getApiBase()}/api/phone/call`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ target }),
+    }).catch(() => {});
+  }, []);
+
+  const openPhoneLink = useCallback(() => {
+    fetch(`${getApiBase()}/api/phone/open`, { method: "POST" }).catch(() => {});
+  }, []);
+
   const setHandsFree = useCallback(
     (enabled: boolean) => {
       sendJson({ type: "set_hands_free", enabled });
@@ -494,7 +568,14 @@ export function useVoiceWS(): VoiceWSController {
     mediaState,
     systemAudio,
     liveToast,
+    phoneEvent,
+    dismissPhoneEvent,
+    answerPhoneCall,
+    declinePhoneCall,
+    callPhone,
+    openPhoneLink,
     reminderCountdown,
+    setupGate,
     pttStart,
     pttStop,
     bargeIn,

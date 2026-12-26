@@ -28,7 +28,8 @@ TtsEngine = Literal["edge_tts", "piper", "kokoro"]
 SCHEMA_VERSION = 1
 
 DEFAULT_PREFERENCES: dict[str, Any] = {
-    "routing_mode": "auto_hybrid",
+    "routing_mode": "auto_hybrid",  # Local-First: Ollama first; Gemini strictly fallback/explicit
+    "auto_cloud_escalate": False,  # Opt-in: only auto-send complex prompts to Gemini when True
     "fallback_order": ["gemini"],
     "ollama_url": "http://localhost:11434",
     "preferred_local_model": None,
@@ -39,12 +40,15 @@ DEFAULT_PREFERENCES: dict[str, Any] = {
     "hands_free_enabled": True,
     "wake_word_enabled": True,
     "wake_word_phrase": "mama",
+    "voice_match_enabled": False,  # Personal owner-only speaker gate (opt-in after 3 samples)
+    "voice_match_sensitivity": "balanced",  # "relaxed" | "balanced" | "strict"
+    "voice_match_profile": None,  # Local-only ~1 KB embedding JSON (never leaves PC)
     "language_mode": "auto",  # "auto" | "en" | "hi" | "mr" | "te"
     "follow_up_window_sec": 10,
     "mic_sensitivity": "balanced",  # "sensitive" | "balanced" | "strict"
     "vad_silence_ms": 480,
-    "tts_engine": "edge_tts",
-    "tts_voice": "en-US-AndrewMultilingualNeural",
+    "tts_engine": "piper",  # Offline-first instant ONNX (~88 ms); Edge-TTS only as fallback/opt-in
+    "tts_voice": "en_US-ryan-medium",
     "tts_speed": 1.0,
     "tts_pitch": 0,
     "input_device_name": None,  # None = dynamic OS default mic

@@ -32,6 +32,8 @@ interface PiperVoice {
   id: string;
   name: string;
   lang: string;
+  gender?: string;
+  tier?: string;
   size_mb: number;
   installed: boolean;
   partial_bytes?: number;
@@ -45,6 +47,8 @@ interface SetupStatus {
   winget_available: boolean;
   whisper_base_present: boolean;
   whisper_partial_bytes?: number;
+  wakeword_model_present?: boolean;
+  wakeword_model_path?: string | null;
   piper_voices: PiperVoice[];
   piper_installed_count: number;
   jobs: Record<string, JobInfo>;
@@ -140,8 +144,23 @@ export function OfflineModelsPanel({ compact = false }: { compact?: boolean }) {
   const removePiper = (id: string) =>
     runAction(`piper:${id}`, () => fetch(`${getApiBase()}/api/setup/piper/${id}`, { method: "DELETE" }), "Could not remove voice pack.");
 
+  const useOfflineVoice = (id: string) =>
+    runAction(
+      `use:${id}`,
+      () =>
+        fetch(`${getApiBase()}/api/settings`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ tts_engine: "piper", tts_voice: id }),
+        }),
+      "Could not activate offline voice."
+    );
+
   const ollamaJob = status?.jobs?.ollama;
   const whisperJob = status?.jobs?.["whisper:base"];
+  const installedLangs = new Set(
+    (status?.piper_voices ?? []).filter((v) => v.installed).map((v) => v.lang)
+  );
 
   const renderProgress = (job: JobInfo | undefined, accentClass: string) => {
     if (!job || (job.status !== "running" && job.status !== "paused" && job.status !== "error")) return null;
@@ -309,10 +328,50 @@ export function OfflineModelsPanel({ compact = false }: { compact?: boolean }) {
 
       {/* Offline Voice Packs (Piper .onnx — EN / HI / MR / TE) */}
       <div className="space-y-2">
-        <div className="flex items-center gap-2 text-[12px] font-medium text-zinc-200">
-          <Volume2 className="h-3.5 w-3.5 text-emerald-400" />
-          <span>Offline Voice Packs (Piper ONNX — auto-used when internet is off)</span>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 text-[12px] font-medium text-zinc-200">
+            <Volume2 className="h-3.5 w-3.5 text-emerald-400" />
+            <span>Offline Voice Packs (Piper ONNX · Default Instant TTS, ~88 ms)</span>
+          </div>
+          {status && (
+            <div className="flex items-center gap-1 text-[10px]">
+              {(
+                [
+                  ["en", "EN"],
+                  ["hi", "हिन्दी"],
+                  ["mr", "मराठी"],
+                  ["te", "తెలుగు"],
+                ] as const
+              ).map(([code, lbl]) => (
+                <span
+                  key={code}
+                  className={`px-1.5 py-0.5 rounded-full border ${
+                    installedLangs.has(code)
+                      ? "bg-emerald-500/15 border-emerald-400/25 text-emerald-300"
+                      : "bg-white/5 border-white/10 text-zinc-500"
+                  }`}
+                  title={
+                    installedLangs.has(code)
+                      ? `${lbl} ready 100% offline`
+                      : `${lbl} uses Edge-TTS fallback until downloaded`
+                  }
+                >
+                  {lbl} {installedLangs.has(code) ? "✓" : "↓"}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
+        {status && (
+          <p className="text-[10px] text-zinc-500">
+            Wake Word Engine:{" "}
+            <strong className={status.wakeword_model_present ? "text-emerald-300" : "text-zinc-300"}>
+              {status.wakeword_model_present
+                ? "Custom mama.onnx Neural KWS (< 120 ms, < 0.5% CPU)"
+                : "VAD + Whisper base fallback (add mama.onnx for < 120 ms KWS)"}
+            </strong>
+          </p>
+        )}
         {!status ? (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             {[0, 1, 2, 3].map((i) => (
@@ -333,11 +392,21 @@ export function OfflineModelsPanel({ compact = false }: { compact?: boolean }) {
                     <div className="min-w-0">
                       <p className="text-[12px] font-medium text-white truncate">{v.name}</p>
                       <p className="text-[10px] text-zinc-400 tabular-nums">
-                        {v.size_mb} MB · {v.installed ? "Ready offline" : paused ? "Paused (resumable)" : "Not downloaded"}
+                        {v.size_mb} MB{v.tier ? ` · ${v.tier}` : ""} ·{" "}
+                        {v.installed ? "Ready offline" : paused ? "Paused (resumable)" : "Not downloaded"}
                       </p>
                     </div>
                     {v.installed ? (
                       <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => useOfflineVoice(v.id)}
+                          disabled={busyKey === `use:${v.id}`}
+                          className="text-[10px] px-2 py-0.5 rounded-full bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/25 text-sky-200 cursor-pointer"
+                          title="Set as active offline voice"
+                        >
+                          Use
+                        </button>
                         <span className="text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/25 text-emerald-300">
                           Offline OK
                         </span>

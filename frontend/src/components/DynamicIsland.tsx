@@ -17,6 +17,8 @@ import {
   Monitor,
   Music,
   Pause,
+  Phone,
+  PhoneOff,
   Pin,
   PinOff,
   Play,
@@ -35,7 +37,9 @@ import {
   LiveToast,
   MediaSessionItem,
   MediaState,
+  PhoneEvent,
   ReminderCountdown,
+  SetupGate,
   SystemAudioState,
   VoiceState,
 } from "@/hooks/types";
@@ -67,7 +71,15 @@ interface DynamicIslandProps {
   mediaState?: MediaState | null;
   systemAudio?: SystemAudioState | null;
   liveToast?: LiveToast | null;
+  phoneEvent?: PhoneEvent | null;
+  onDismissPhone?: () => void;
+  onAnswerPhone?: () => void;
+  onDeclinePhone?: () => void;
+  onCallPhone?: (target: string) => void;
+  onOpenPhoneLink?: () => void;
   reminderCountdown?: ReminderCountdown | null;
+  setupGate?: SetupGate | null;
+  onOpenSetup?: () => void;
   updateVersion?: string | null;
   onOpenUpdate?: () => void;
   reducedMotion?: boolean;
@@ -103,9 +115,9 @@ const DIMENSIONS: Record<VoiceState, { width: number; height: number; radius: nu
 
 const SPRING = {
   type: "spring" as const,
-  stiffness: 380,
-  damping: 30,
-  mass: 0.9,
+  stiffness: 480,
+  damping: 36,
+  mass: 0.68,
 };
 
 function formatClock(sec: number): string {
@@ -139,7 +151,15 @@ export function DynamicIsland({
   mediaState = null,
   systemAudio = null,
   liveToast = null,
+  phoneEvent = null,
+  onDismissPhone,
+  onAnswerPhone,
+  onDeclinePhone,
+  onCallPhone,
+  onOpenPhoneLink,
   reminderCountdown = null,
+  setupGate = null,
+  onOpenSetup,
   updateVersion = null,
   onOpenUpdate,
   reducedMotion = false,
@@ -227,17 +247,21 @@ export function DynamicIsland({
       }
     : null;
 
-  const showToast = state === "idle" && Boolean(liveToast?.text);
+  const setupRequired = Boolean(setupGate && !setupGate.complete);
+  const showPhone = !setupRequired && Boolean(phoneEvent) && state !== "awaiting_confirmation";
+  const showToast = !setupRequired && !showPhone && state === "idle" && Boolean(liveToast?.text);
   // Allow seamless hover/pin access to Now Playing & Quick during listening, thinking, speaking, tool_running!
-  const canExpand = state !== "awaiting_confirmation" && !showToast;
+  const canExpand = !setupRequired && state !== "awaiting_confirmation" && !showToast && !showPhone;
   const expanded = canExpand && (hovered || pinned);
-  const showMediaCompact = state === "idle" && !showToast && !expanded && Boolean(activeMedia?.title);
+  const showMediaCompact = !setupRequired && state === "idle" && !showToast && !expanded && Boolean(activeMedia?.title);
   const showCountdown =
+    !setupRequired &&
     state === "idle" &&
     !showToast &&
     !expanded &&
     !showMediaCompact &&
     Boolean(reminderCountdown?.active && reminderCountdown.due_ts > nowSec);
+  const setupExpanded = setupRequired && (hovered || pinned);
 
   const cycleSession = (dir: -1 | 1) => {
     if (sessions.length <= 1) return;
@@ -257,6 +281,13 @@ export function DynamicIsland({
     const t = window.setInterval(() => setNowSec(Math.floor(Date.now() / 1000)), 1000);
     return () => window.clearInterval(t);
   }, [reminderCountdown?.active]);
+
+  useEffect(() => {
+    if (showPhone) {
+      setHovered(false);
+      setPinned(false);
+    }
+  }, [showPhone]);
 
   useEffect(() => {
     if (sessions.length === 0 && selectedAppKey !== null) {
@@ -284,7 +315,13 @@ export function DynamicIsland({
     ? Math.min(100, Math.max(0, ((activeMedia?.position_sec ?? 0) / (activeMedia?.duration_sec || 1)) * 100))
     : 0;
 
-  const dim = showToast
+  const dim = setupExpanded
+    ? { width: 356, height: 118, radius: 24 }
+    : setupRequired
+    ? { width: 174, height: 34, radius: 999 }
+    : showPhone
+    ? { width: 356, height: 62, radius: 999 }
+    : showToast
     ? { width: 296, height: 40, radius: 999 }
     : expanded
     ? { width: 376, height: activeMedia && tab === "media" ? 174 : 114, radius: 28 }
@@ -311,7 +348,9 @@ export function DynamicIsland({
   }, [state, pendingConfirm, onApprove, onCancel]);
 
   const borderClass =
-    state === "awaiting_confirmation"
+    setupRequired
+      ? "border-amber-400/55 shadow-[0_6px_18px_-4px_rgba(251,191,36,0.34)]"
+      : state === "awaiting_confirmation"
       ? "border-amber-400/50 shadow-[0_6px_18px_-4px_rgba(251,191,36,0.32)]"
       : state === "error" || state === "degraded"
       ? "border-rose-400/40 shadow-[0_6px_16px_-4px_rgba(251,113,133,0.28)]"
@@ -324,7 +363,9 @@ export function DynamicIsland({
       : "border-white/15 shadow-[0_4px_12px_-3px_rgba(0,0,0,0.58)]";
 
   const handleClick = () => {
-    if (state === "speaking") {
+    if (setupRequired) {
+      onOpenSetup?.();
+    } else if (state === "speaking") {
       onBargeIn?.();
     } else if (state === "idle" && !expanded) {
       onPrimaryClick?.();
@@ -355,7 +396,8 @@ export function DynamicIsland({
         height: dim.height,
         borderRadius: dim.radius,
       }}
-      transition={reducedMotion ? { duration: 0.12 } : SPRING}
+      style={{ transformOrigin: "top center", willChange: "width, height, border-radius" }}
+      transition={reducedMotion ? { duration: 0.1 } : SPRING}
       className={`relative overflow-hidden select-none bg-zinc-950/92 backdrop-blur-2xl border ${borderClass} flex items-center justify-center text-zinc-100 ring-1 ring-inset ring-white/8 ${
         state === "idle" || state === "speaking" ? "cursor-pointer" : ""
       }`}
@@ -365,7 +407,122 @@ export function DynamicIsland({
       )}
 
       <AnimatePresence mode="wait" initial={false}>
-        {showToast && liveToast && (
+        {setupRequired && (
+          <motion.div
+            key={setupExpanded ? "setup-expanded" : "setup-compact"}
+            initial={{ opacity: 0, scale: 0.94 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.94 }}
+            transition={{ duration: 0.14 }}
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenSetup?.();
+            }}
+            className={`w-full h-full flex cursor-pointer ${
+              setupExpanded ? "flex-col justify-between p-3.5 gap-2" : "items-center justify-center gap-2 px-3"
+            }`}
+          >
+            {setupExpanded ? (
+              <>
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <div className="h-7 w-7 rounded-xl bg-amber-500/20 border border-amber-400/35 text-amber-300 flex items-center justify-center shrink-0">
+                    <AlertTriangle className="h-3.5 w-3.5" />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-[12px] font-semibold text-amber-200">
+                      Setup Required to Start Mama
+                    </p>
+                    <p className="text-[10.5px] text-zinc-300 line-clamp-2 mt-0.5">
+                      {setupGate?.missing?.length
+                        ? `Missing: ${setupGate.missing[0]}`
+                        : "Finish the 4-step Setup wizard to unlock voice & tasks."}
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center justify-end">
+                  <span className="inline-flex items-center gap-1 px-3 py-1 rounded-full text-[11px] font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950">
+                    Open Setup <ExternalLink className="h-3 w-3" />
+                  </span>
+                </div>
+              </>
+            ) : (
+              <>
+                <span className="h-2 w-2 rounded-full bg-amber-400 animate-pulse shadow-[0_0_8px_rgba(251,191,36,0.9)]" />
+                <span className="text-[11.5px] font-semibold text-amber-200 truncate">
+                  Setup required
+                </span>
+              </>
+            )}
+          </motion.div>
+        )}
+
+        {!setupRequired && showPhone && phoneEvent && (
+          <motion.div
+            key={`phone-${phoneEvent.id}`}
+            initial={{ opacity: 0, scale: 0.94, y: -2 }}
+            animate={{ opacity: 1, scale: 1, y: 0 }}
+            exit={{ opacity: 0, scale: 0.94, y: -2 }}
+            transition={{ duration: 0.18, ease: [0.22, 1, 0.36, 1] }}
+            onClick={(e) => {
+              e.stopPropagation();
+              onDismissPhone?.();
+            }}
+            title="Click to dismiss"
+            className="w-full h-full flex items-center gap-3 px-3.5 cursor-pointer"
+          >
+            {/* Leading Apple-style icon badge */}
+            <div className="relative shrink-0">
+              <div
+                className={`h-9 w-9 rounded-full border flex items-center justify-center ${
+                  phoneEvent.kind === "call"
+                    ? "bg-emerald-500/20 border-emerald-400/40 text-emerald-300 shadow-[0_0_16px_-4px_rgba(52,211,153,0.75)]"
+                    : phoneEvent.kind === "message"
+                    ? "bg-sky-500/20 border-sky-400/35 text-sky-300"
+                    : "bg-white/10 border-white/15 text-zinc-200"
+                }`}
+              >
+                {phoneEvent.kind === "call" ? (
+                  <Phone className="h-4 w-4 animate-pulse" />
+                ) : (
+                  <Bell className="h-4 w-4" />
+                )}
+              </div>
+              {phoneEvent.kind === "call" && (
+                <span className="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full bg-emerald-400 ring-2 ring-zinc-950 animate-ping" />
+              )}
+            </div>
+
+            {/* Title + preview */}
+            <div className="min-w-0 flex-1 leading-tight">
+              <p className="text-[12.5px] font-semibold tracking-tight text-white truncate">
+                {phoneEvent.sender}
+              </p>
+              <p className="text-[11px] text-zinc-400 truncate mt-0.5">
+                {phoneEvent.preview ||
+                  (phoneEvent.kind === "call" ? "Incoming call" : phoneEvent.app)}
+              </p>
+            </div>
+
+            {/* Trailing compact source pill */}
+            <span
+              className={`shrink-0 text-[9.5px] font-medium px-2 py-0.5 rounded-full border ${
+                phoneEvent.kind === "call"
+                  ? "bg-emerald-500/15 border-emerald-400/30 text-emerald-200"
+                  : phoneEvent.kind === "message"
+                  ? "bg-sky-500/12 border-sky-400/25 text-sky-200"
+                  : "bg-white/8 border-white/12 text-zinc-300"
+              }`}
+            >
+              {phoneEvent.platform === "iphone"
+                ? "iPhone"
+                : phoneEvent.platform === "android"
+                ? "Android"
+                : phoneEvent.app || "Windows"}
+            </span>
+          </motion.div>
+        )}
+
+        {!setupRequired && !showPhone && showToast && liveToast && (
           <motion.div
             key={`toast-${liveToast.id}`}
             initial={{ opacity: 0, scale: 0.94 }}
@@ -381,13 +538,14 @@ export function DynamicIsland({
           </motion.div>
         )}
 
-        {expanded && (
+        {!setupRequired && !showPhone && expanded && (
           <motion.div
             key="expanded"
             initial={{ opacity: 0, scale: 0.96 }}
             animate={{ opacity: 1, scale: 1 }}
             exit={{ opacity: 0, scale: 0.96 }}
-            transition={{ duration: 0.14 }}
+            transition={{ duration: 0.11, ease: [0.22, 1, 0.36, 1] }}
+            style={{ transformOrigin: "top center" }}
             onClick={(e) => e.stopPropagation()}
             className="w-full h-full flex flex-col justify-between p-3 gap-1.5"
           >
@@ -698,21 +856,13 @@ export function DynamicIsland({
                 </div>
               </>
             ) : (
-              /* Quick Control Center Actions */
-              <div className="grid grid-cols-6 gap-1.5 pt-1">
+              /* Quick Control Center Actions (clean 5-button layout, no redundant % button) */
+              <div className="grid grid-cols-5 gap-1.5 pt-1">
                 {[
                   { label: "Talk", icon: Mic, onClick: () => onPrimaryClick?.(), accent: "text-sky-300 bg-sky-500/15 border-sky-400/25" },
                   { label: "Shot", icon: Camera, onClick: () => onQuickScreenshot?.(), accent: "text-emerald-300 bg-emerald-500/15 border-emerald-400/25" },
                   { label: "Vol -", icon: Volume2, onClick: () => onQuickVolume?.(-10), accent: "text-zinc-200 bg-white/8 border-white/12" },
                   { label: "Vol +", icon: Volume2, onClick: () => onQuickVolume?.(10), accent: "text-zinc-200 bg-white/8 border-white/12" },
-                  {
-                    label: systemAudio?.muted ? "Muted" : `${systemAudio?.volume_percent ?? 100}%`,
-                    icon: systemAudio?.muted ? VolumeX : Volume2,
-                    onClick: () => onQuickMute?.(),
-                    accent: systemAudio?.muted
-                      ? "text-rose-200 bg-rose-500/20 border-rose-400/35"
-                      : "text-amber-200 bg-amber-500/15 border-amber-400/25",
-                  },
                   { label: "Desk", icon: Monitor, onClick: () => onQuickDesktop?.(), accent: "text-violet-200 bg-violet-500/15 border-violet-400/25" },
                 ].map((btn) => {
                   const Icon = btn.icon;
@@ -721,7 +871,7 @@ export function DynamicIsland({
                       key={btn.label}
                       type="button"
                       onClick={btn.onClick}
-                      className={`flex flex-col items-center justify-center gap-1 py-2 rounded-xl border text-[9px] font-medium hover:brightness-125 transition cursor-pointer ${btn.accent}`}
+                      className={`flex flex-col items-center justify-center gap-1 py-2 rounded-xl border text-[9.5px] font-medium hover:brightness-125 transition cursor-pointer ${btn.accent}`}
                     >
                       <Icon className="h-3.5 w-3.5" />
                       <span>{btn.label}</span>
@@ -733,7 +883,7 @@ export function DynamicIsland({
           </motion.div>
         )}
 
-        {showMediaCompact && activeMedia && (
+        {!setupRequired && !showPhone && !expanded && showMediaCompact && activeMedia && (
           <motion.div
             key="media-compact"
             initial={{ opacity: 0, scale: 0.94 }}
@@ -768,7 +918,7 @@ export function DynamicIsland({
           </motion.div>
         )}
 
-        {showCountdown && reminderCountdown && (
+        {!setupRequired && !showPhone && !expanded && showCountdown && reminderCountdown && (
           <motion.div
             key="countdown"
             initial={{ opacity: 0, scale: 0.94 }}
@@ -789,7 +939,7 @@ export function DynamicIsland({
           </motion.div>
         )}
 
-        {state === "idle" && !showToast && !expanded && !showMediaCompact && !showCountdown && (
+        {!setupRequired && !showPhone && state === "idle" && !showToast && !expanded && !showMediaCompact && !showCountdown && (
           <motion.div
             key="idle"
             initial={{ opacity: 0, scale: 0.92 }}
@@ -816,7 +966,7 @@ export function DynamicIsland({
           </motion.div>
         )}
 
-        {state === "listening" && !expanded && (
+        {!setupRequired && !showPhone && state === "listening" && !expanded && (
           <motion.div
             key="listening"
             initial={{ opacity: 0 }}
@@ -835,7 +985,7 @@ export function DynamicIsland({
           </motion.div>
         )}
 
-        {state === "thinking" && !expanded && (
+        {!setupRequired && !showPhone && state === "thinking" && !expanded && (
           <motion.div
             key="thinking"
             initial={{ opacity: 0 }}
@@ -854,7 +1004,7 @@ export function DynamicIsland({
           </motion.div>
         )}
 
-        {state === "tool_running" && !expanded && (
+        {!setupRequired && !showPhone && state === "tool_running" && !expanded && (
           <motion.div
             key="tool_running"
             initial={{ opacity: 0 }}
@@ -880,7 +1030,7 @@ export function DynamicIsland({
           </motion.div>
         )}
 
-        {state === "awaiting_confirmation" && (
+        {!setupRequired && state === "awaiting_confirmation" && (
           <motion.div
             key="awaiting_confirmation"
             initial={{ opacity: 0 }}
@@ -927,7 +1077,7 @@ export function DynamicIsland({
           </motion.div>
         )}
 
-        {state === "speaking" && !expanded && (
+        {!setupRequired && !showPhone && state === "speaking" && !expanded && (
           <motion.div
             key="speaking"
             initial={{ opacity: 0 }}
@@ -941,7 +1091,7 @@ export function DynamicIsland({
           </motion.div>
         )}
 
-        {(state === "degraded" || state === "error") && !expanded && (
+        {!setupRequired && !showPhone && (state === "degraded" || state === "error") && !expanded && (
           <motion.div
             key="alert"
             initial={{ opacity: 0 }}

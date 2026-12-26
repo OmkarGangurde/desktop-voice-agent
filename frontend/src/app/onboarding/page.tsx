@@ -19,6 +19,7 @@ import { AppShell } from "@/components/AppShell";
 import { ApiKeyGuideModal, KEY_GUIDES, KeyGuideSpec } from "@/components/ApiKeyGuideModal";
 import { GlassCard } from "@/components/GlassCard";
 import { OfflineModelsPanel } from "@/components/OfflineModelsPanel";
+import { VoiceMatchCard } from "@/components/VoiceMatchCard";
 import { useAppSettings, useAppVoice } from "@/components/AppDataProvider";
 import { getApiBase } from "@/hooks/types";
 
@@ -80,7 +81,7 @@ export default function OnboardingPage() {
       rescanMics();
     } else if (step === 3) {
       checkExt();
-      const id = window.setInterval(checkExt, 2500);
+      const id = window.setInterval(checkExt, 8000);
       return () => window.clearInterval(id);
     } else if (step === 4) {
       loadSearchKeys();
@@ -124,8 +125,11 @@ export default function OnboardingPage() {
     await updateSettings({ input_device_name: name });
   };
 
+  const [verifyError, setVerifyError] = useState<string | null>(null);
+
   const finish = async () => {
     setSaving(true);
+    setVerifyError(null);
     try {
       if (geminiKey.trim()) await saveKey("gemini", geminiKey.trim());
       if (serperKey.trim()) {
@@ -143,6 +147,19 @@ export default function OnboardingPage() {
         });
       }
       await updateSettings({ onboarding_completed: true });
+      // Verify server-side readiness before unlocking the main dashboard
+      const gateResp = await fetch(`${getApiBase()}/api/setup/gate`);
+      if (gateResp.ok) {
+        const gate = await gateResp.json();
+        if (!gate?.complete) {
+          const miss = Array.isArray(gate?.missing) && gate.missing.length > 0
+            ? gate.missing.join(" · ")
+            : "Please finish installing an AI model (or add a Gemini key) and an offline voice pack.";
+          setVerifyError(miss);
+          await updateSettings({ onboarding_completed: false });
+          return;
+        }
+      }
       await refreshAll(true);
       router.push("/");
     } finally {
@@ -302,6 +319,8 @@ export default function OnboardingPage() {
                   );
                 })}
               </div>
+              <VoiceMatchCard compact />
+
               <div className="flex justify-between">
                 <button type="button" onClick={() => setStep(1)} className="px-4 py-2 rounded-full bg-white/8 text-zinc-200 text-[13px] hover:bg-white/14 transition cursor-pointer">
                   Back
@@ -385,7 +404,7 @@ export default function OnboardingPage() {
                 <div className="space-y-1">
                   <div className="flex items-center gap-1.5">
                     <label className="text-[11px] font-medium text-zinc-300">
-                      Google Gemini API Key (Fallback for complex tasks)
+                      Google Gemini API Key (Optional last-resort fallback — Mama works offline)
                     </label>
                     <button type="button" onClick={() => setActiveGuide(KEY_GUIDES.gemini)} className="p-0.5 text-zinc-400 hover:text-sky-300 cursor-pointer" aria-label="Gemini key guide">
                       <Info className="h-3.5 w-3.5" />
@@ -487,6 +506,21 @@ export default function OnboardingPage() {
                 </div>
               </div>
 
+              {verifyError && (
+                <div className="rounded-xl bg-amber-500/12 border border-amber-400/35 px-3 py-2 text-[12px] text-amber-200 flex items-start justify-between gap-2">
+                  <span>
+                    <strong>Almost ready:</strong> {verifyError}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setStep(1)}
+                    className="shrink-0 underline text-amber-300 hover:text-white cursor-pointer"
+                  >
+                    Go to Step 1
+                  </button>
+                </div>
+              )}
+
               <div className="flex justify-between">
                 <button type="button" onClick={() => setStep(3)} className="px-4 py-2 rounded-full bg-white/8 text-zinc-200 text-[13px] hover:bg-white/14 transition cursor-pointer">
                   Back
@@ -498,12 +532,10 @@ export default function OnboardingPage() {
                   className="px-5 py-2 rounded-full bg-white text-zinc-950 text-[13px] font-medium hover:bg-zinc-200 transition cursor-pointer disabled:opacity-50"
                 >
                   {saving
-                    ? "Saving…"
+                    ? "Verifying…"
                     : hasAnyDraft
-                    ? "Save & Launch Mama"
-                    : hasAnyConfigured
-                    ? "Launch Mama"
-                    : "Skip & Launch Mama"}
+                    ? "Save, Verify & Launch Mama"
+                    : "Verify & Launch Mama"}
                 </button>
               </div>
             </>

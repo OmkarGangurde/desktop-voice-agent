@@ -7,7 +7,7 @@ use std::time::Duration;
 use tauri::{
     menu::{Menu, MenuItem},
     tray::TrayIconBuilder,
-    LogicalPosition, Manager,
+    Emitter, LogicalPosition, Manager,
 };
 use tauri_plugin_autostart::{ManagerExt, MacosLauncher};
 
@@ -96,6 +96,49 @@ fn prepare_for_update(app: tauri::AppHandle) -> bool {
     true
 }
 
+#[cfg(target_os = "windows")]
+extern "system" {
+    fn SetWindowPos(
+        hwnd: isize,
+        hwnd_insert_after: isize,
+        x: i32,
+        y: i32,
+        cx: i32,
+        cy: i32,
+        flags: u32,
+    ) -> i32;
+}
+
+/// Move and resize the frameless Dynamic Island in ONE atomic Win32 DWM frame
+/// so it blooms symmetrically from top-center with zero top-left jump or lag.
+#[tauri::command]
+fn set_island_bounds(app: tauri::AppHandle, x: f64, y: f64, w: f64, h: f64) -> bool {
+    if let Some(island) = app.get_webview_window("island") {
+        let scale = island
+            .current_monitor()
+            .ok()
+            .flatten()
+            .map(|m| m.scale_factor())
+            .unwrap_or(1.0);
+        let x_px = (x * scale).round() as i32;
+        let y_px = (y * scale).round() as i32;
+        let w_px = (w * scale).round().max(1.0) as i32;
+        let h_px = (h * scale).round().max(1.0) as i32;
+        #[cfg(target_os = "windows")]
+        {
+            if let Ok(hwnd) = island.hwnd() {
+                // SWP_NOZORDER (0x0004) | SWP_NOACTIVATE (0x0010)
+                let ok = unsafe { SetWindowPos(hwnd.0 as isize, 0, x_px, y_px, w_px, h_px, 0x0014) };
+                return ok != 0;
+            }
+        }
+        let _ = island.set_position(LogicalPosition::new(x, y));
+        let _ = island.set_size(tauri::LogicalSize::new(w, h));
+        return true;
+    }
+    false
+}
+
 #[tauri::command]
 fn toggle_dashboard(app: tauri::AppHandle) -> bool {
     if let Some(win) = app.get_webview_window("main") {
@@ -113,13 +156,25 @@ fn toggle_dashboard(app: tauri::AppHandle) -> bool {
     false
 }
 
+#[tauri::command]
+fn open_setup_dashboard(app: tauri::AppHandle) -> bool {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.show();
+        let _ = win.unminimize();
+        let _ = win.set_focus();
+        let _ = win.emit("navigate_route", "/onboarding/");
+        return true;
+    }
+    false
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
     let start_hidden = args.iter().any(|a| a == "--hidden");
 
     tauri::Builder::default()
         .manage(SidecarState(Mutex::new(None)))
-        .invoke_handler(tauri::generate_handler![toggle_dashboard, prepare_for_update])
+        .invoke_handler(tauri::generate_handler![toggle_dashboard, open_setup_dashboard, set_island_bounds, prepare_for_update])
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
             // Strictly keep ONE main window and ONE island window alive
             if let Some(win) = app.get_webview_window("main") {

@@ -152,6 +152,61 @@ class OpenSettingArgs(BaseModel):
     ]
 
 
+class PhoneCallArgs(BaseModel):
+    target: str = Field(..., min_length=1, max_length=60)
+
+
+class PhoneSmsArgs(BaseModel):
+    target: str = Field(..., min_length=1, max_length=60)
+    body: str = Field(default="", max_length=500)
+
+
+class PlayYouTubeArgs(BaseModel):
+    query: str = Field(..., min_length=1, max_length=200, description="Song or video name to play on YouTube")
+    browser: Literal["default", "chrome", "edge"] = Field(default="default")
+
+
+class WhatsAppMessageArgs(BaseModel):
+    target: str = Field(..., min_length=1, max_length=80, description="Contact name or phone number")
+    body: str = Field(..., min_length=1, max_length=1000, description="Message text to send")
+    auto_send: bool = Field(default=True, description="Automatically press Enter to send")
+
+
+class WhatsAppCallArgs(BaseModel):
+    target: str = Field(..., min_length=1, max_length=80, description="Contact name or phone number")
+    video: bool = Field(default=False, description="True for video call, False for voice call")
+
+
+def _play_youtube(args: PlayYouTubeArgs) -> dict[str, Any]:
+    """Resolve the top YouTube search result videoId and open it directly to autoplay."""
+    import re as _re
+    from urllib.parse import quote_plus as _qp
+    import httpx as _httpx
+
+    search_url = f"https://www.youtube.com/results?search_query={_qp(args.query)}"
+    target_url = search_url
+    video_id: str | None = None
+    try:
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36",
+            "Accept-Language": "en-US,en;q=0.9",
+        }
+        with _httpx.Client(timeout=3.0, follow_redirects=True) as client:
+            resp = client.get(search_url, headers=headers)
+            if resp.status_code == 200:
+                m = _re.search(r'"videoRenderer":\{"videoId":"([A-Za-z0-9_-]{11})"', resp.text)
+                if not m:
+                    m = _re.search(r'"videoId":"([A-Za-z0-9_-]{11})"', resp.text)
+                if m:
+                    video_id = m.group(1)
+                    target_url = f"https://www.youtube.com/watch?v={video_id}&autoplay=1"
+    except Exception:
+        pass
+
+    out = _open_url(OpenUrlArgs(url=target_url, browser=args.browser))
+    return {**out, "video_id": video_id, "autoplay": bool(video_id), "query": args.query}
+
+
 def _get_screen_workarea() -> tuple[int, int, int, int]:
     """Return usable desktop work area (left, top, width, height) excluding taskbar."""
     if sys.platform != "win32":
@@ -820,6 +875,70 @@ def register_desktop_tools(registry: ToolRegistry) -> None:
             description="Open a Windows Settings page (wifi, bluetooth, sound, display, nightlight, battery, colors, dnd, etc.).",
             args_schema=OpenSettingArgs,
             handler=_open_system_setting,
+            default_risk="auto",
+        )
+    )
+    registry.register(
+        ToolDefinition(
+            name="phone_call",
+            category="apps",
+            description="Place a phone call via Windows Phone Link (Android & iPhone).",
+            args_schema=PhoneCallArgs,
+            handler=lambda a: __import__("backend.system.phone_link", fromlist=["place_call"]).place_call(a.target),
+            default_risk="auto",
+        )
+    )
+    registry.register(
+        ToolDefinition(
+            name="phone_sms",
+            category="apps",
+            description="Open an SMS/text message via Windows Phone Link (Android & iPhone).",
+            args_schema=PhoneSmsArgs,
+            handler=lambda a: __import__("backend.system.phone_link", fromlist=["send_sms"]).send_sms(a.target, a.body),
+            default_risk="auto",
+        )
+    )
+    registry.register(
+        ToolDefinition(
+            name="open_phone_link",
+            category="apps",
+            description="Open Microsoft Phone Link app (Android & iPhone).",
+            args_schema=EmptyWindowArgs,
+            handler=lambda _a: __import__("backend.system.phone_link", fromlist=["open_phone_link"]).open_phone_link(),
+            default_risk="auto",
+        )
+    )
+    registry.register(
+        ToolDefinition(
+            name="play_youtube",
+            category="web",
+            description="Find the top matching song/video on YouTube and play it directly in Chrome/Edge/default browser.",
+            args_schema=PlayYouTubeArgs,
+            handler=_play_youtube,
+            default_risk="auto",
+        )
+    )
+    registry.register(
+        ToolDefinition(
+            name="whatsapp_message",
+            category="apps",
+            description="Send a message via Windows WhatsApp Desktop app (phone number or contact name).",
+            args_schema=WhatsAppMessageArgs,
+            handler=lambda a: __import__("backend.system.whatsapp", fromlist=["send_whatsapp_message"]).send_whatsapp_message(
+                a.target, a.body, auto_send=a.auto_send
+            ),
+            default_risk="auto",
+        )
+    )
+    registry.register(
+        ToolDefinition(
+            name="whatsapp_call",
+            category="apps",
+            description="Open a contact chat in Windows WhatsApp Desktop and place a voice or video call.",
+            args_schema=WhatsAppCallArgs,
+            handler=lambda a: __import__("backend.system.whatsapp", fromlist=["call_whatsapp"]).call_whatsapp(
+                a.target, video=a.video
+            ),
             default_risk="auto",
         )
     )

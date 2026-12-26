@@ -463,6 +463,22 @@ class TranscriptResult:
     no_speech_prob: float = 0.0
 
 
+def normalize_audio_agc(audio_float32: np.ndarray, *, target_rms: float = 0.14, max_gain: float = 10.0) -> np.ndarray:
+    """Gentle Automatic Gain Control (AGC) so normal/soft/far-field voices transcribe effortlessly."""
+    arr = np.asarray(audio_float32, dtype=np.float32).reshape(-1)
+    if arr.size == 0:
+        return arr
+    rms = float(np.sqrt(np.mean(arr * arr) + 1e-12))
+    if rms < 1e-4:
+        return arr
+    gain = min(max_gain, target_rms / rms)
+    out = arr * gain
+    peak = float(np.max(np.abs(out)))
+    if peak > 0.96:
+        out *= 0.96 / peak
+    return out
+
+
 class WhisperTranscriber:
     """Lazy-loaded CPU ``int8`` Faster-Whisper (supports EN / HI / MR / TE)."""
 
@@ -517,6 +533,9 @@ class WhisperTranscriber:
         if arr.size < int(SAMPLE_RATE * 0.15):
             return TranscriptResult(text="", avg_logprob=0.0, duration_ms=0.0, beam_size_used=1, language=language or "en")
 
+        # Apply AGC so quiet/normal speaking volume from across the desk triggers instantly!
+        arr = normalize_audio_agc(arr)
+
         model = self.ensure_loaded()
         lang_arg = None if (not language or language == "auto") else language
 
@@ -557,17 +576,18 @@ class WhisperTranscriber:
             ):
                 needs_en_retry = True
 
+        # Skip slow beam=3 retry on short commands for Siri-like speed; keep only for long unclear queries
         if needs_en_retry:
             en_text, en_lp, _, en_nsp, _ = _decode_forced(
                 model, arr, "en", beam=1, initial_prompt=self.initial_prompt
             )
             if en_text and en_nsp < 0.78:
                 text, avg_lp, detected_lang, no_sp = en_text, en_lp, "en", en_nsp
-        elif not wake_check and text and avg_lp < -0.65 and no_sp < 0.65:
-            retry_text, retry_lp, retry_lang, retry_nsp, _ = _decode(3)
+        elif not wake_check and arr.size > int(SAMPLE_RATE * 2.5) and text and avg_lp < -0.95 and no_sp < 0.65:
+            retry_text, retry_lp, retry_lang, retry_nsp, _ = _decode(2)
             if retry_text and retry_lp >= avg_lp:
                 text, avg_lp, detected_lang, no_sp = retry_text, retry_lp, retry_lang, retry_nsp
-                beam_used = 3
+                beam_used = 2
 
         return TranscriptResult(
             text=text,
@@ -600,6 +620,8 @@ class VoiceListener:
         on_speech_start: Callable[[], None] | None = None,
         on_utterance: Callable[[np.ndarray], None] | None = None,
         on_barge_in: Callable[[], None] | None = None,
+        on_wake_word: Callable[[float], None] | None = None,
+        wake_engine: Any | None = None,
         preferred_device_name: str | None = None,
         vad_silence_ms: int = 420,
         rms_hz: int = 20,
@@ -608,6 +630,8 @@ class VoiceListener:
         self._on_speech_start = on_speech_start
         self._on_utterance = on_utterance
         self._on_barge_in = on_barge_in
+        self._on_wake_word = on_wake_word
+        self._wake_engine = wake_engine
         self.preferred_device_name = preferred_device_name
         self._rms_interval = 1.0 / max(5, rms_hz)
         self._last_rms_emit = 0.0
@@ -621,6 +645,132 @@ class VoiceListener:
         self._barge_in_loud_frames = 0
         self._stream: Any = None
         self._lock = threading.Lock()
+        self._enroll_active = False
+        self._enroll_chunks: list[np.ndarray] = []
+        self._enroll_target_samples = 0
+        self._enroll_done = threading.Event()
+        self._suppress_wake_until: float = 0.0
+
+    def capture_clip_sync(self, duration_sec: float = 2.0) -> np.ndarray:
+        """Capture a short clip safely — suppresses wake word completely during & after capture."""
+        target = max(int(SAMPLE_RATE * 0.5), int(SAMPLE_RATE * duration_sec))
+        self._suppress_wake_until = time.monotonic() + duration_sec + 1.5
+        self.ring_buffer.drain()
+        self.vad.reset()
+        if self._wake_engine is not None and hasattr(self._wake_engine, "reset"):
+            try:
+                self._wake_engine.reset()
+            except Exception:
+                pass
+
+        if self._stream is not None and getattr(self._stream, "active", False):
+            with self._lock:
+                self._enroll_chunks = []
+                self._enroll_target_samples = target
+                self._enroll_done.clear()
+                self._enroll_active = True
+                self._recording = False
+                self._utterance_chunks = []
+            self._enroll_done.wait(timeout=duration_sec + 1.5)
+            with self._lock:
+                self._enroll_active = False
+                chunks = self._enroll_chunks
+                self._enroll_chunks = []
+            self.ring_buffer.drain()
+            self.vad.reset()
+            if self._wake_engine is not None and hasattr(self._wake_engine, "reset"):
+                try:
+                    self._wake_engine.reset()
+                except Exception:
+                    pass
+            self._suppress_wake_until = time.monotonic() + 1.2
+            return np.concatenate(chunks) if chunks else np.zeros(0, dtype=np.float32)
+
+        # Fallback: open brief direct InputStream when hands-free stream is stopped
+        import sounddevice as sd
+
+        idx = resolve_input_device_index(self.preferred_device_name)
+        rec = sd.rec(target, samplerate=SAMPLE_RATE, channels=1, dtype="float32", device=idx)
+        sd.wait()
+        self._suppress_wake_until = time.monotonic() + 1.2
+        return np.asarray(rec, dtype=np.float32).reshape(-1)
+
+    def capture_utterance_auto(
+        self,
+        *,
+        max_wait_sec: float = 6.0,
+        max_speech_sec: float = 3.5,
+        end_silence_sec: float = 0.55,
+    ) -> np.ndarray:
+        """OK-Google-style auto-capture: waits for speech, records natural full phrase, stops on silence."""
+        if self._stream is None or not getattr(self._stream, "active", False):
+            return self.capture_clip_sync(duration_sec=2.6)
+
+        self._suppress_wake_until = time.monotonic() + max_wait_sec + max_speech_sec + 1.5
+        self.ring_buffer.drain()
+        self.vad.reset()
+        if self._wake_engine is not None and hasattr(self._wake_engine, "reset"):
+            try:
+                self._wake_engine.reset()
+            except Exception:
+                pass
+
+        # Collect live frames continuously while inspecting RMS
+        with self._lock:
+            self._enroll_chunks = []
+            self._enroll_target_samples = int(SAMPLE_RATE * (max_wait_sec + max_speech_sec))
+            self._enroll_done.clear()
+            self._enroll_active = True
+            self._recording = False
+            self._utterance_chunks = []
+
+        t0 = time.monotonic()
+        speech_started_at: float | None = None
+        last_voice_at: float | None = None
+        collected_start_idx = 0
+
+        try:
+            while True:
+                now = time.monotonic()
+                elapsed = now - t0
+                with self._lock:
+                    chunks_snap = list(self._enroll_chunks)
+                if chunks_snap:
+                    recent = np.asarray(chunks_snap[-1], dtype=np.float32)
+                    rms = compute_rms(recent)
+                    is_voiced = rms >= 0.022
+                    if is_voiced:
+                        if speech_started_at is None:
+                            speech_started_at = now
+                            collected_start_idx = max(0, len(chunks_snap) - 6)  # ~180ms pre-roll
+                        last_voice_at = now
+
+                if speech_started_at is None:
+                    if elapsed >= max_wait_sec:
+                        break
+                else:
+                    speech_dur = now - speech_started_at
+                    silence_dur = now - (last_voice_at or now)
+                    if speech_dur >= 0.65 and silence_dur >= end_silence_sec:
+                        break
+                    if speech_dur >= max_speech_sec:
+                        break
+                time.sleep(0.03)
+        finally:
+            with self._lock:
+                self._enroll_active = False
+                final_chunks = self._enroll_chunks[collected_start_idx:] if speech_started_at is not None else []
+                self._enroll_chunks = []
+            self.ring_buffer.drain()
+            self.vad.reset()
+            if self._wake_engine is not None and hasattr(self._wake_engine, "reset"):
+                try:
+                    self._wake_engine.reset()
+                except Exception:
+                    pass
+            self._suppress_wake_until = time.monotonic() + 1.2
+
+        return np.concatenate(final_chunks) if final_chunks else np.zeros(0, dtype=np.float32)
 
     def set_assistant_speaking(self, speaking: bool) -> None:
         self._assistant_speaking = speaking
@@ -654,10 +804,30 @@ class VoiceListener:
             self._last_rms_emit = now
             self._on_audio_level(rms)
 
+        if self._enroll_active:
+            with self._lock:
+                self._enroll_chunks.append(mono.copy())
+                collected = sum(c.size for c in self._enroll_chunks)
+                if collected >= self._enroll_target_samples:
+                    self._enroll_active = False
+                    self._enroll_done.set()
+            return
+
         if self._ptt_active:
             with self._lock:
                 self._utterance_chunks.append(mono.copy())
             return
+
+        # Optional ultra-fast (< 120 ms, < 0.5% CPU) frame-by-frame mama.onnx KWS
+        if (
+            self._wake_engine is not None
+            and not self._recording
+            and not self._assistant_speaking
+            and getattr(self._wake_engine, "available", False)
+        ):
+            hit, score = self._wake_engine.feed_frame(mono)
+            if hit and self._on_wake_word:
+                self._on_wake_word(score)
 
         started, is_speech, ended = self.vad.process_frame(mono)
 

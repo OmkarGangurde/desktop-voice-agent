@@ -1,9 +1,9 @@
 "use client";
 
-import React from "react";
+import React, { useEffect } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
-import { ArrowUpCircle, BarChart3, Mic, Settings, ShieldCheck, Sparkles, Wrench } from "lucide-react";
+import { usePathname, useRouter } from "next/navigation";
+import { AlertTriangle, ArrowUpCircle, BarChart3, Mic, Settings, ShieldCheck, Sparkles, Wrench } from "lucide-react";
 import { useAppSettings, useAppVoice } from "@/components/AppDataProvider";
 import { UpdateBanner } from "@/components/UpdateBanner";
 import { useUpdate } from "@/components/UpdateProvider";
@@ -47,9 +47,42 @@ export function AppShell({
   tierLabel?: string | null;
 }) {
   const pathname = usePathname();
+  const router = useRouter();
   const voice = useAppVoice();
   const { settings, updateSettings } = useAppSettings();
   const { update, showBanner, installUpdate } = useUpdate();
+
+  const normalizedRoute = pathname === "/" ? "/" : pathname.replace(/\/$/, "");
+  const isOnboardingRoute = normalizedRoute === "/onboarding";
+  const setupRequired = Boolean(voice.connected && voice.setupGate && !voice.setupGate.complete);
+
+  // Listen for Dynamic Island "Open Setup" navigation event in Tauri
+  useEffect(() => {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
+    let unlisten: (() => void) | undefined;
+    import("@tauri-apps/api/event")
+      .then(({ listen }) =>
+        listen<string>("navigate_route", (ev) => {
+          if (typeof ev.payload === "string" && ev.payload.startsWith("/")) {
+            router.push(ev.payload);
+          }
+        })
+      )
+      .then((fn) => {
+        unlisten = fn;
+      })
+      .catch(() => {});
+    return () => {
+      unlisten?.();
+    };
+  }, [router]);
+
+  // First-run / incomplete setup gate: redirect main dashboard pages straight to /onboarding/
+  useEffect(() => {
+    if (setupRequired && !isOnboardingRoute) {
+      router.replace("/onboarding/");
+    }
+  }, [setupRequired, isOnboardingRoute, router]);
 
   const currentMode: RoutingMode =
     (voice.liveSettings?.routing_mode ?? settings?.routing_mode ?? "auto_hybrid") as RoutingMode;
@@ -86,7 +119,7 @@ export function AppShell({
                   key={item.href}
                   href={item.href}
                   prefetch={false}
-                  className={`flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12px] font-medium transition cursor-pointer ${
+                  className={`relative flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12px] font-medium transition cursor-pointer ${
                     active
                       ? "bg-white/12 text-white shadow-[inset_0_1px_0_0_rgba(255,255,255,0.12)]"
                       : "text-zinc-400 hover:text-zinc-100"
@@ -94,6 +127,9 @@ export function AppShell({
                 >
                   <Icon className="h-3.5 w-3.5" />
                   <span>{item.label}</span>
+                  {setupRequired && normalizedHref === "/onboarding" && (
+                    <span className="h-1.5 w-1.5 rounded-full bg-amber-400 animate-pulse" />
+                  )}
                 </Link>
               );
             })}
@@ -141,6 +177,28 @@ export function AppShell({
       </header>
 
       <UpdateBanner />
+
+      {setupRequired && (
+        <div className="mx-auto w-full max-w-5xl px-5 pt-4">
+          <div className="rounded-2xl bg-amber-500/10 border border-amber-400/30 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-[12px] text-amber-100">
+            <span className="flex items-center gap-2">
+              <AlertTriangle className="h-4 w-4 text-amber-300 shrink-0" />
+              <span>
+                <strong>Setup incomplete:</strong>{" "}
+                {voice.setupGate?.missing?.[0] || "Finish Setup to unlock Mama."}
+              </span>
+            </span>
+            {!isOnboardingRoute && (
+              <Link
+                href="/onboarding/"
+                className="px-3 py-1 rounded-full text-[11px] font-semibold bg-amber-400 hover:bg-amber-300 text-zinc-950"
+              >
+                Open Setup
+              </Link>
+            )}
+          </div>
+        </div>
+      )}
 
       <main className="flex-1 mx-auto w-full max-w-5xl px-5 py-7">
         {children}

@@ -32,6 +32,8 @@ export default function IslandOverlayPage() {
   const [islandExpanded, setIslandExpanded] = React.useState(false);
   const [islandTab, setIslandTab] = React.useState<"media" | "quick">("media");
   const lastSizeRef = React.useRef<string>("");
+  const lastDimsRef = React.useRef<{ w: number; h: number }>({ w: 168, h: 72 });
+  const shrinkTimerRef = React.useRef<number | null>(null);
   const lastPosPrefRef = React.useRef<string>("");
   const userDraggedRef = React.useRef<boolean>(false);
   const effectiveSettings = voice.liveSettings ?? settings;
@@ -67,20 +69,30 @@ export default function IslandOverlayPage() {
           await win.hide();
           return;
         }
-        const hasToast = state === "idle" && Boolean(voice.liveToast?.text);
+        const setupRequired = Boolean(voice.setupGate && !voice.setupGate.complete);
+        const showPhone = !setupRequired && Boolean(voice.phoneEvent) && state !== "awaiting_confirmation";
+        const hasToast = !setupRequired && !showPhone && state === "idle" && Boolean(voice.liveToast?.text);
         const hasAnyMedia = Boolean(
           (voice.mediaState?.sessions && voice.mediaState.sessions.length > 0) ||
             (voice.mediaState?.active && voice.mediaState.title)
         );
-        const hasMedia = state === "idle" && !hasToast && hasAnyMedia;
+        const hasMedia = !setupRequired && state === "idle" && !hasToast && !showPhone && hasAnyMedia;
         const hasCountdown =
+          !setupRequired &&
           state === "idle" &&
           !hasToast &&
+          !showPhone &&
           !hasMedia &&
           Boolean(voice.reminderCountdown?.active);
-        const canExpand = state !== "awaiting_confirmation" && !hasToast;
+        const canExpand = !setupRequired && state !== "awaiting_confirmation" && !hasToast && !showPhone;
         // Generous +32px transparent pad keeps the rounded shadow completely unclipped (no box!)
-        const bounds = hasToast
+        const bounds = setupRequired
+          ? islandExpanded
+            ? { w: 388, h: 148 }
+            : { w: 206, h: 64 }
+          : showPhone
+          ? { w: 388, h: 94 }
+          : hasToast
           ? { w: 332, h: 72 }
           : canExpand && islandExpanded
           ? { w: 416, h: hasAnyMedia && islandTab === "media" ? 214 : 152 }
@@ -99,40 +111,65 @@ export default function IslandOverlayPage() {
         }
         lastPosPrefRef.current = position;
         if (lastSizeRef.current !== sizeKey) {
-          lastSizeRef.current = sizeKey;
-          await win.setSize(new LogicalSize(bounds.w, bounds.h));
-          const monitor = await currentMonitor();
-          if (monitor) {
-            const scale = monitor.scaleFactor;
-            const area = monitor.workArea;
-            const logicalW = area.size.width / scale;
-            const logicalH = area.size.height / scale;
-            const logicalX = area.position.x / scale;
-            const logicalY = area.position.y / scale;
-            if (!userDraggedRef.current) {
-              const x = Math.round(logicalX + (logicalW - bounds.w) / 2);
-              const y =
+          const shrinking = bounds.w < lastDimsRef.current.w || bounds.h < lastDimsRef.current.h;
+          if (shrinkTimerRef.current !== null) {
+            window.clearTimeout(shrinkTimerRef.current);
+            shrinkTimerRef.current = null;
+          }
+          const applyBounds = async () => {
+            lastSizeRef.current = sizeKey;
+            lastDimsRef.current = { w: bounds.w, h: bounds.h };
+            const monitor = await currentMonitor();
+            if (monitor) {
+              const scale = monitor.scaleFactor;
+              const area = monitor.workArea;
+              const logicalW = area.size.width / scale;
+              const logicalH = area.size.height / scale;
+              const logicalX = area.position.x / scale;
+              const logicalY = area.position.y / scale;
+              let targetX = Math.round(logicalX + (logicalW - bounds.w) / 2);
+              let targetY =
                 position === "bottom_center"
                   ? Math.round(logicalY + logicalH - bounds.h - 4)
                   : Math.round(logicalY + 2);
-              await win.setPosition(new LogicalPosition(x, y));
+              if (userDraggedRef.current) {
+                try {
+                  const [outer, sz] = await Promise.all([win.outerPosition(), win.outerSize()]);
+                  const curCenterX = outer.x / scale + sz.width / scale / 2;
+                  const curY = outer.y / scale;
+                  const minX = logicalX + 4;
+                  const maxX = Math.max(minX, logicalX + logicalW - bounds.w - 4);
+                  const minY = logicalY + 2;
+                  const maxY = Math.max(minY, logicalY + logicalH - bounds.h - 2);
+                  targetX = Math.round(Math.min(maxX, Math.max(minX, curCenterX - bounds.w / 2)));
+                  targetY = Math.round(Math.min(maxY, Math.max(minY, curY)));
+                } catch {}
+              }
+              const { invoke } = await import("@tauri-apps/api/core");
+              const ok = await invoke<boolean>("set_island_bounds", {
+                x: targetX,
+                y: targetY,
+                w: bounds.w,
+                h: bounds.h,
+              });
+              if (!ok) {
+                await Promise.all([
+                  win.setPosition(new LogicalPosition(targetX, targetY)),
+                  win.setSize(new LogicalSize(bounds.w, bounds.h)),
+                ]);
+              }
             } else {
-              // Keep user's dragged spot, but ALWAYS clamp so expanded Island never clips off-screen!
-              try {
-                const outer = await win.outerPosition();
-                const curX = outer.x / scale;
-                const curY = outer.y / scale;
-                const minX = logicalX + 4;
-                const maxX = Math.max(minX, logicalX + logicalW - bounds.w - 4);
-                const minY = logicalY + 2;
-                const maxY = Math.max(minY, logicalY + logicalH - bounds.h - 2);
-                const clampedX = Math.round(Math.min(maxX, Math.max(minX, curX)));
-                const clampedY = Math.round(Math.min(maxY, Math.max(minY, curY)));
-                if (Math.abs(clampedX - curX) > 2 || Math.abs(clampedY - curY) > 2) {
-                  await win.setPosition(new LogicalPosition(clampedX, clampedY));
-                }
-              } catch {}
+              await win.setSize(new LogicalSize(bounds.w, bounds.h));
             }
+          };
+          if (shrinking && !posChanged) {
+            // Let the Framer Motion collapse finish cleanly BEFORE tightening OS window bounds
+            shrinkTimerRef.current = window.setTimeout(() => {
+              shrinkTimerRef.current = null;
+              applyBounds().catch(() => {});
+            }, 170);
+          } else {
+            await applyBounds();
           }
         }
         await win.show();
@@ -141,7 +178,7 @@ export default function IslandOverlayPage() {
         console.warn("[DynamicIsland] Tauri window sync warning:", err);
       }
     })();
-  }, [position, state, islandExpanded, islandTab, voice.liveToast, voice.mediaState?.active, voice.mediaState?.title, voice.reminderCountdown?.active]);
+  }, [position, state, islandExpanded, islandTab, voice.setupGate, voice.phoneEvent, voice.liveToast, voice.mediaState?.active, voice.mediaState?.title, voice.reminderCountdown?.active]);
 
   if (position === "tray_only") {
     return (
@@ -171,7 +208,21 @@ export default function IslandOverlayPage() {
         mediaState={voice.mediaState}
         systemAudio={voice.systemAudio}
         liveToast={voice.liveToast}
+        phoneEvent={voice.phoneEvent}
+        onDismissPhone={() => voice.dismissPhoneEvent()}
+        onAnswerPhone={() => voice.answerPhoneCall()}
+        onDeclinePhone={() => voice.declinePhoneCall()}
+        onCallPhone={(t) => voice.callPhone(t)}
+        onOpenPhoneLink={() => voice.openPhoneLink()}
         reminderCountdown={voice.reminderCountdown}
+        setupGate={voice.setupGate}
+        onOpenSetup={() => {
+          if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+            import("@tauri-apps/api/core")
+              .then(({ invoke }) => invoke("open_setup_dashboard"))
+              .catch(() => {});
+          }
+        }}
         updateVersion={update?.version ?? null}
         onOpenUpdate={() => {
           if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {

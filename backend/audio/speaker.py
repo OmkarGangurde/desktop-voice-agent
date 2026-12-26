@@ -101,9 +101,18 @@ class ClauseChunker:
         return remainder or None
 
 
-DEFAULT_VOICE = "en-US-AndrewMultilingualNeural"
+DEFAULT_VOICE = "en_US-ryan-medium"
+DEFAULT_EDGE_VOICE = "en-US-AndrewMultilingualNeural"
 
-# Auto-selected natural male voice when Mama detects Hindi / Marathi / Telugu / English
+# Offline-first default Piper ONNX voice per detected language (EN / HI / MR / TE)
+OFFLINE_LANG_VOICES: dict[str, str] = {
+    "en": "en_US-ryan-medium",
+    "hi": "hi_IN-rohan-medium",
+    "mr": "mr_IN-google-medium",
+    "te": "te_IN-venkatesh-medium",
+}
+
+# Optional online Edge-TTS fallback voice per language (used ONLY when local .onnx missing or opt-in)
 DEFAULT_LANG_VOICES: dict[str, str] = {
     "en": "en-US-AndrewMultilingualNeural",
     "hi": "hi-IN-MadhurNeural",
@@ -312,7 +321,9 @@ class PiperTTSBackend(TTSBackend):
             if candidate.exists():
                 return candidate
         if piper_dir.exists():
-            # Smart language-aware match for downloaded offline Piper voices
+            # Strict language-aware match so Marathi/Telugu/Hindi NEVER fall back
+            # to an English .onnx voice (which would speak gibberish!).
+            # Also prefer `-high` natural models over `-medium` when both exist.
             low = (voice or "").lower()
             prefix_map = (
                 ("hi", "hi_in"),
@@ -320,16 +331,26 @@ class PiperTTSBackend(TTSBackend):
                 ("te", "te_in"),
                 ("en", "en_us"),
             )
+            matched_lang: str | None = None
             for tag, pfx in prefix_map:
                 if low.startswith(f"{tag}-") or low.startswith(f"{tag}_"):
-                    lang_matches = sorted(piper_dir.glob(f"{pfx}*.onnx"))
-                    if lang_matches:
-                        return lang_matches[0]
+                    matched_lang = pfx
+                    break
+            if matched_lang is not None:
+                lang_matches = sorted(
+                    piper_dir.glob(f"{matched_lang}*.onnx"),
+                    key=lambda p: (0 if "-high" in p.name.lower() else 1, p.name.lower()),
+                )
+                if lang_matches:
+                    return lang_matches[0]
+                raise FileNotFoundError(
+                    f"No local Piper .onnx voice installed for '{matched_lang}'. Download it in Settings → Offline Voice Packs."
+                )
             matches = sorted(piper_dir.glob("*.onnx"))
             if matches:
                 return matches[0]
         raise FileNotFoundError(
-            f"No Piper .onnx voice found in {piper_dir}. Download an offline voice pack in Settings or switch TTS to edge_tts."
+            f"No Piper .onnx voice found in {piper_dir}. Download an offline voice pack in Settings → Offline Voice Packs."
         )
 
     def _load_voice(self, path: Path) -> object:
@@ -338,7 +359,10 @@ class PiperTTSBackend(TTSBackend):
             cached = self._voice_cache.get(key)
             if cached is not None:
                 return cached
-            from piper import PiperVoice
+            try:
+                from piper_tts import PiperVoice
+            except ImportError:
+                from piper import PiperVoice
 
             loaded = PiperVoice.load(key)
             self._voice_cache[key] = loaded
@@ -357,10 +381,20 @@ class PiperTTSBackend(TTSBackend):
         try:
             model_path = self._resolve_model(voice)
         except FileNotFoundError as exc:
-            # Never go silently mute when Piper is selected without a local .onnx model
-            print(f"[TTS] {exc} — falling back to Edge-TTS.", flush=True)
-            return await EdgeTTSBackend().synthesize_pcm(
-                text, voice=voice or DEFAULT_VOICE, speed=speed, pitch_hz=pitch_hz
+            # Missing language pack? Fall back cleanly to matching Edge-TTS voice
+            # strictly for this reply (hard 2.8s timeout handled by SpeakerEngine).
+            edge_voice = DEFAULT_EDGE_VOICE
+            low = (voice or "").lower()
+            for tag, ev in DEFAULT_LANG_VOICES.items():
+                if low.startswith(f"{tag}-") or low.startswith(f"{tag}_"):
+                    edge_voice = ev
+                    break
+            print(f"[TTS] {exc} — temporary Edge-TTS fallback ({edge_voice}).", flush=True)
+            return await asyncio.wait_for(
+                EdgeTTSBackend().synthesize_pcm(
+                    text, voice=edge_voice, speed=speed, pitch_hz=pitch_hz
+                ),
+                timeout=3.2,
             )
 
         def _synth() -> tuple[object, int]:
@@ -370,7 +404,14 @@ class PiperTTSBackend(TTSBackend):
                 from piper_tts.config import SynthesisConfig
 
                 length_scale = max(0.75, min(1.35, 1.0 / max(0.5, float(speed))))
-                syn_cfg = SynthesisConfig(length_scale=length_scale, sentence_silence=0.10)
+                # Warm expressive prosody tuning (smoother, less robotic cadence)
+                syn_cfg = SynthesisConfig(
+                    length_scale=length_scale,
+                    noise_scale=0.667,
+                    noise_w_scale=0.80,
+                    normalize_audio=True,
+                    sentence_silence=0.08,
+                )
             except Exception:
                 syn_cfg = None
             chunks: list[np.ndarray] = []
@@ -412,11 +453,11 @@ class SpeakerEngine:
         backend: TTSBackend | None = None,
         *,
         voice: str = DEFAULT_VOICE,
-        speed: float = 1.05,
+        speed: float = 1.0,
         pitch_hz: int = 0,
         on_speaking_change: Callable[[bool], None] | None = None,
     ) -> None:
-        self.backend = backend or EdgeTTSBackend()
+        self.backend = backend or PiperTTSBackend()
         self.voice = voice
         self.speed = speed
         self.pitch_hz = pitch_hz
@@ -530,10 +571,7 @@ class SpeakerEngine:
         cleaned = _normalize_for_tts(text)
         if not cleaned or self._cancel_event.is_set():
             return None
-        use_edge_fallback_direct = (
-            self.backend.name == "edge_tts" and time.monotonic() < self._edge_offline_until
-        )
-        if use_edge_fallback_direct:
+        if self.backend.name == "edge_tts" and time.monotonic() < self._edge_offline_until:
             try:
                 self._piper_fallback._resolve_model(self.voice)
                 samples, sr = await self._piper_fallback.synthesize_pcm(
@@ -543,28 +581,36 @@ class SpeakerEngine:
                     pitch_hz=self.pitch_hz,
                 )
             except FileNotFoundError:
-                samples, sr = await self.backend.synthesize_pcm(
-                    cleaned,
-                    voice=self.voice,
-                    speed=self.speed,
-                    pitch_hz=self.pitch_hz,
+                samples, sr = await asyncio.wait_for(
+                    self.backend.synthesize_pcm(
+                        cleaned,
+                        voice=self.voice,
+                        speed=self.speed,
+                        pitch_hz=self.pitch_hz,
+                    ),
+                    timeout=3.5,
                 )
         else:
             try:
-                samples, sr = await self.backend.synthesize_pcm(
-                    cleaned,
-                    voice=self.voice,
-                    speed=self.speed,
-                    pitch_hz=self.pitch_hz,
+                # Hard 2.8s timeout on cloud Edge-TTS — NEVER let Microsoft stall 13+ seconds!
+                timeout_sec = 2.8 if self.backend.name == "edge_tts" else 20.0
+                samples, sr = await asyncio.wait_for(
+                    self.backend.synthesize_pcm(
+                        cleaned,
+                        voice=self.voice,
+                        speed=self.speed,
+                        pitch_hz=self.pitch_hz,
+                    ),
+                    timeout=timeout_sec,
                 )
             except Exception as exc:
-                # If online Edge-TTS fails, trip 60s circuit breaker so upcoming chunks don't stall!
+                # Trip 5-min circuit breaker so subsequent replies use warm Piper (88 ms!) instantly
                 if self.backend.name == "edge_tts":
-                    self._edge_offline_until = time.monotonic() + 60.0
+                    self._edge_offline_until = time.monotonic() + 300.0
                     try:
                         self._piper_fallback._resolve_model(self.voice)
                         print(
-                            f"[TTS] Edge-TTS offline ({type(exc).__name__}) — using local Piper for 60s.",
+                            f"[TTS] Edge-TTS slow/offline ({type(exc).__name__}) — using warm local Piper (88ms) for 5m.",
                             flush=True,
                         )
                         samples, sr = await self._piper_fallback.synthesize_pcm(

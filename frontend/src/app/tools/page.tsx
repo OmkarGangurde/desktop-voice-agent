@@ -6,6 +6,8 @@ import {
   Bell,
   Brain,
   CheckSquare,
+  ChevronDown,
+  ChevronUp,
   Clipboard,
   Code2,
   Eye,
@@ -125,6 +127,10 @@ export default function ToolsPage() {
     useAppSettings();
   const [search, setSearch] = useState("");
   const [catFilter, setCatFilter] = useState("all");
+  const [statusFilter, setStatusFilter] = useState<"all" | "ok" | "error" | "cancelled">("all");
+  const [sortBy, setSortBy] = useState<"newest" | "oldest" | "slowest" | "name">("newest");
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [showAllRows, setShowAllRows] = useState(false);
   const [savedToast, setSavedToast] = useState<string | null>(null);
 
   const [tab, setTab] = useState<StateTab>("memory");
@@ -584,86 +590,178 @@ export default function ToolsPage() {
           })}
         </div>
 
-        {/* Searchable Audit Log */}
+        {/* Collapsible, Filterable & Sortable Execution History */}
         <GlassCard className="p-4 space-y-3">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <h2 className="text-[14px] font-medium text-white">
-              Execution History
-            </h2>
-            <div className="flex items-center gap-2">
-              <div className="flex items-center gap-2 rounded-full bg-black/40 border border-white/10 px-3 py-1.5">
-                <Search className="h-3.5 w-3.5 text-zinc-500" />
-                <input
-                  type="text"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search tool or status…"
-                  className="bg-transparent text-[12px] text-zinc-100 placeholder:text-zinc-500 focus:outline-none w-40"
-                />
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <button
+              type="button"
+              onClick={() => setHistoryOpen((o) => !o)}
+              className="flex items-center gap-2 text-left cursor-pointer group"
+            >
+              {historyOpen ? (
+                <ChevronUp className="h-4 w-4 text-zinc-400 group-hover:text-white" />
+              ) : (
+                <ChevronDown className="h-4 w-4 text-zinc-400 group-hover:text-white" />
+              )}
+              <h2 className="text-[14px] font-medium text-white">
+                Execution History
+              </h2>
+              <span className="text-[11px] tabular-nums px-2 py-0.5 rounded-full bg-white/6 border border-white/10 text-zinc-400">
+                {auditLogs.length}
+              </span>
+            </button>
+
+            {historyOpen && (
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-2 rounded-full bg-black/40 border border-white/10 px-3 py-1">
+                  <Search className="h-3.5 w-3.5 text-zinc-500" />
+                  <input
+                    type="text"
+                    value={search}
+                    onChange={(e) => setSearch(e.target.value)}
+                    placeholder="Search tool or args…"
+                    className="bg-transparent text-[11.5px] text-zinc-100 placeholder:text-zinc-500 focus:outline-none w-36"
+                  />
+                </div>
+                <select
+                  value={catFilter}
+                  onChange={(e) => setCatFilter(e.target.value)}
+                  className="rounded-full bg-black/40 border border-white/10 px-2.5 py-1 text-[11.5px] text-zinc-200 focus:outline-none"
+                >
+                  <option value="all">All categories</option>
+                  {CATEGORIES.map((c) => (
+                    <option key={c.id} value={c.id}>
+                      {c.label}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value as "newest" | "oldest" | "slowest" | "name")}
+                  className="rounded-full bg-black/40 border border-white/10 px-2.5 py-1 text-[11.5px] text-zinc-200 focus:outline-none"
+                >
+                  <option value="newest">Newest</option>
+                  <option value="oldest">Oldest</option>
+                  <option value="slowest">Slowest</option>
+                  <option value="name">Tool Name</option>
+                </select>
+                <div className="inline-flex rounded-full bg-black/40 border border-white/10 p-0.5 gap-0.5">
+                  {(
+                    [
+                      ["all", "All"],
+                      ["ok", "OK"],
+                      ["error", "Failed"],
+                      ["cancelled", "Cancelled"],
+                    ] as const
+                  ).map(([val, lbl]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => setStatusFilter(val)}
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-medium cursor-pointer ${
+                        statusFilter === val
+                          ? "bg-white/15 text-white"
+                          : "text-zinc-400 hover:text-zinc-200"
+                      }`}
+                    >
+                      {lbl}
+                    </button>
+                  ))}
+                </div>
               </div>
-              <select
-                value={catFilter}
-                onChange={(e) => setCatFilter(e.target.value)}
-                className="rounded-full bg-black/40 border border-white/10 px-3 py-1.5 text-[12px] text-zinc-200 focus:outline-none"
-              >
-                <option value="all">All categories</option>
-                {CATEGORIES.map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.label}
-                  </option>
-                ))}
-              </select>
-            </div>
+            )}
           </div>
 
-          {auditLogs.length === 0 ? (
-            <p className="py-8 text-center text-[13px] text-zinc-500">
-              No tool executions recorded yet.
+          {!historyOpen ? (
+            <p className="text-[11.5px] text-zinc-500">
+              Collapsed to keep this page compact. Click above to search, filter, or sort tool executions.
             </p>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-[12px]">
-                <thead>
-                  <tr className="border-b border-white/8 text-zinc-500">
-                    <th className="py-2 pr-3 font-medium">Tool</th>
-                    <th className="py-2 pr-3 font-medium">Risk</th>
-                    <th className="py-2 pr-3 font-medium">Status</th>
-                    <th className="py-2 pr-3 font-medium">Latency</th>
-                    <th className="py-2 font-medium">Args (Redacted)</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-white/5">
-                  {auditLogs.map((log) => (
-                    <tr key={log.id} className="text-zinc-300">
-                      <td className="py-2 pr-3 font-mono text-[11px] text-white">
-                        {log.tool_name}
-                      </td>
-                      <td className="py-2 pr-3 capitalize">{log.risk_tier}</td>
-                      <td className="py-2 pr-3">
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${
-                            log.status === "ok"
-                              ? "bg-emerald-500/15 text-emerald-300"
-                              : log.status === "cancelled"
-                              ? "bg-amber-500/15 text-amber-300"
-                              : "bg-rose-500/15 text-rose-300"
-                          }`}
-                        >
-                          {log.status}
-                        </span>
-                      </td>
-                      <td className="py-2 pr-3 tabular-nums text-zinc-400">
-                        {log.duration_ms} ms
-                      </td>
-                      <td className="py-2 font-mono text-[10px] text-zinc-400 max-w-xs truncate">
-                        {JSON.stringify(log.args)}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
+          ) : (() => {
+            const q = search.trim().toLowerCase();
+            const filtered = auditLogs
+              .filter((log) => {
+                if (statusFilter !== "all") {
+                  if (statusFilter === "error" && (log.status === "ok" || log.status === "cancelled")) return false;
+                  if (statusFilter !== "error" && log.status !== statusFilter) return false;
+                }
+                if (q) {
+                  const hay = `${log.tool_name} ${log.status} ${JSON.stringify(log.args || {})}`.toLowerCase();
+                  if (!hay.includes(q)) return false;
+                }
+                return true;
+              })
+              .sort((a, b) => {
+                if (sortBy === "oldest") return a.id - b.id;
+                if (sortBy === "slowest") return (b.duration_ms || 0) - (a.duration_ms || 0);
+                if (sortBy === "name") return a.tool_name.localeCompare(b.tool_name);
+                return b.id - a.id;
+              });
+            const visible = showAllRows ? filtered : filtered.slice(0, 15);
+            if (filtered.length === 0) {
+              return (
+                <p className="py-6 text-center text-[13px] text-zinc-500">
+                  No matching tool executions.
+                </p>
+              );
+            }
+            return (
+              <div className="space-y-2">
+                <div className="overflow-x-auto max-h-[320px] overflow-y-auto rounded-xl border border-white/6">
+                  <table className="w-full text-left text-[12px]">
+                    <thead className="sticky top-0 bg-zinc-950/95 backdrop-blur">
+                      <tr className="border-b border-white/8 text-zinc-500">
+                        <th className="py-2 pl-3 pr-3 font-medium">Tool</th>
+                        <th className="py-2 pr-3 font-medium">Risk</th>
+                        <th className="py-2 pr-3 font-medium">Status</th>
+                        <th className="py-2 pr-3 font-medium">Latency</th>
+                        <th className="py-2 pr-3 font-medium">Args (Redacted)</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-white/5">
+                      {visible.map((log) => (
+                        <tr key={log.id} className="text-zinc-300">
+                          <td className="py-2 pl-3 pr-3 font-mono text-[11px] text-white">
+                            {log.tool_name}
+                          </td>
+                          <td className="py-2 pr-3 capitalize">{log.risk_tier}</td>
+                          <td className="py-2 pr-3">
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-medium ${
+                                log.status === "ok"
+                                  ? "bg-emerald-500/15 text-emerald-300"
+                                  : log.status === "cancelled"
+                                  ? "bg-amber-500/15 text-amber-300"
+                                  : "bg-rose-500/15 text-rose-300"
+                              }`}
+                            >
+                              {log.status}
+                            </span>
+                          </td>
+                          <td className="py-2 pr-3 tabular-nums text-zinc-400">
+                            {log.duration_ms} ms
+                          </td>
+                          <td className="py-2 pr-3 font-mono text-[10px] text-zinc-400 max-w-xs truncate">
+                            {JSON.stringify(log.args)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                {filtered.length > 15 && (
+                  <div className="flex justify-center">
+                    <button
+                      type="button"
+                      onClick={() => setShowAllRows((v) => !v)}
+                      className="text-[11px] text-sky-300 hover:text-sky-200 cursor-pointer"
+                    >
+                      {showAllRows ? "Show top 15" : `Show all ${filtered.length} entries`}
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
         </GlassCard>
       </div>
     </AppShell>

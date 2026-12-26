@@ -48,8 +48,8 @@ def test_fast_intent_sites_search_desktop_and_settings() -> None:
     assert yt2.args["browser"] == "chrome" and "youtube.com" in yt2.args["url"]
 
     yts = match_fast_intent("play Arijit Singh on YouTube")
-    assert yts is not None and yts.tool_name == "open_url"
-    assert "youtube.com/results?search_query=" in yts.args["url"]
+    assert yts is not None and yts.tool_name == "play_youtube"
+    assert yts.args["query"] == "Arijit Singh"
 
     gs = match_fast_intent("search google for weather pune")
     assert gs is not None and gs.tool_name == "open_url"

@@ -46,7 +46,7 @@ DEFAULT_MODELS: dict[str, str] = {
     "groq": "llama-3.3-70b-versatile",
     "gemini": "gemini-3.1-flash-lite-preview",
     "openrouter": "meta-llama/llama-3.3-70b-instruct:free",
-    "ollama": "qwen2.5:3b",
+    "ollama": "llama3.2:3b",
 }
 
 PROVIDER_DISPLAY_NAMES: dict[str, str] = {
@@ -89,8 +89,21 @@ _COMPLEX_TASK_PATTERN = re.compile(
 )
 
 
+_EXPLICIT_GEMINI_PATTERN = re.compile(
+    r"\b(?:use\s+gemini|ask\s+gemini|switch\s+to\s+gemini|via\s+gemini)\b",
+    re.IGNORECASE,
+)
+
+
+def is_explicit_gemini_request(text: str) -> bool:
+    """Return True only when the user explicitly asks to route this turn to Gemini."""
+    if not text:
+        return False
+    return bool(_EXPLICIT_GEMINI_PATTERN.search(text))
+
+
 def is_complex_task(text: str) -> bool:
-    """Return True when a prompt merits escalating from local Ollama to cloud Gemini."""
+    """Return True when a prompt is complex enough to optionally escalate to Gemini."""
     if not text:
         return False
     cleaned = text.strip()
@@ -289,6 +302,7 @@ class HybridLLMRouter:
         ollama_url: str = "http://localhost:11434",
         preferred_local_model: str | None = None,
         sensitive_hint: bool = False,
+        auto_cloud_escalate: bool = False,
     ) -> tuple[list[ProviderTarget], str | None]:
         """Compute ordered provider chain respecting privacy gate & routing mode.
 
@@ -320,17 +334,21 @@ class HybridLLMRouter:
             )
 
         candidates: list[str] = []
+        should_escalate = is_explicit_gemini_request(prompt) or (
+            auto_cloud_escalate and is_complex_task(prompt)
+        )
         if routing_mode == "cloud_first":
             candidates.extend(order)
             candidates.append("ollama")
-        elif hw.ollama.reachable and not is_complex_task(prompt):
-            # Local-first smart hybrid: keep everyday chat, news/web summaries,
-            # and normal commands on free private local GPU Ollama; fall back to
-            # Gemini only if Ollama is offline, errors, or the task is complex.
+        elif hw.ollama.reachable and not should_escalate:
+            # Strict Offline-First default: handle everyday chat, multilingual
+            # EN/HI/MR/TE, news summaries, AND coding/writing/analysis on local
+            # Ollama first. Cloud Gemini runs ONLY as last-resort fallback (Ollama
+            # offline/error), explicit "ask Gemini", or opt-in auto_cloud_escalate.
             candidates.append("ollama")
             candidates.extend(order)
         else:
-            # Complex task escalation OR Ollama offline -> cloud first, local fallback
+            # Explicit Gemini request, opt-in complex escalation, OR Ollama offline
             candidates.extend(order)
             candidates.append("ollama")
 
@@ -362,6 +380,7 @@ class HybridLLMRouter:
         temperature: float = 0.3,
         max_tokens: int = 384,
         sensitive_hint: bool = False,
+        auto_cloud_escalate: bool = False,
         routing_prompt: str | None = None,
         cancel_event: asyncio.Event | None = None,
         hw: HardwareProfile | None = None,
@@ -380,6 +399,7 @@ class HybridLLMRouter:
             ollama_url=ollama_url,
             preferred_local_model=preferred_local_model,
             sensitive_hint=sensitive_hint,
+            auto_cloud_escalate=auto_cloud_escalate,
         )
         if block_error:
             yield RouterEvent(type="error", reason=block_error, text=block_error)
@@ -525,10 +545,10 @@ class HybridLLMRouter:
                 "model": target.model,
                 "messages": ollama_messages,
                 "stream": True,
-                "keep_alive": "15m",
+                "keep_alive": "30m",
                 "options": {
                     "temperature": temperature,
-                    "num_predict": max_tokens,
+                    "num_predict": min(max_tokens, 180),
                     "num_ctx": 2048,
                 },
             }

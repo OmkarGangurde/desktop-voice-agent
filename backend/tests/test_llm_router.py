@@ -97,17 +97,38 @@ def test_auto_hybrid_local_first_and_complex_escalation() -> None:
     assert [t.provider for t in t_news] == ["ollama", "gemini"]
     assert is_complex_task("tell me latest India news") is False
 
-    # Complex coding / architecture tasks escalate to Gemini FIRST with Ollama fallback
+    # Offline-first default: even complex tasks stay on local Ollama unless opted in
     complex_prompt = "Write a complete Python API architecture and debug its concurrency race condition"
     assert is_complex_task(complex_prompt) is True
-    t_complex, err2 = router.resolve_chain(
+    t_local_complex, err_local = router.resolve_chain(
         complex_prompt,
         hw=hw_online,
         routing_mode="auto_hybrid",
         fallback_order=["gemini"],
     )
+    assert err_local is None
+    assert [t.provider for t in t_local_complex] == ["ollama", "gemini"]
+
+    # Opt-in auto_cloud_escalate routes complex tasks to Gemini FIRST with Ollama fallback
+    t_complex, err2 = router.resolve_chain(
+        complex_prompt,
+        hw=hw_online,
+        routing_mode="auto_hybrid",
+        fallback_order=["gemini"],
+        auto_cloud_escalate=True,
+    )
     assert err2 is None
     assert [t.provider for t in t_complex] == ["gemini", "ollama"]
+
+    # Explicit "ask gemini" always honors the user's request
+    t_explicit, err_exp = router.resolve_chain(
+        "ask gemini to compare React vs Vue",
+        hw=hw_online,
+        routing_mode="auto_hybrid",
+        fallback_order=["gemini"],
+    )
+    assert err_exp is None
+    assert [t.provider for t in t_explicit] == ["gemini", "ollama"]
 
     # Explicit cloud_first always puts Gemini first
     t_cloud, err3 = router.resolve_chain(

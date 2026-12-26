@@ -55,6 +55,11 @@ tmp_audio/
 models/
 *.onnx
 *.bin
+# Keep tiny bundled universal wake-word ONNX models (~2.8 MB total) in repo for CI builds
+!backend/models/
+!backend/models/mama.onnx
+!backend/models/melspectrogram.onnx
+!backend/models/embedding_model.onnx
 
 # Logs & OS junk
 *.log
@@ -62,6 +67,12 @@ logs/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Local-only AI agent rules, architecture notes & internal planning docs (keep locally, never push)
+antigravity_project_rules_v2.md
+system_architecture_distribution_v2.md
+docs/plans/
+frontend/src/components/PhoneLinkCard.tsx
 
 # IDE / editor local state
 .vscode/settings.json

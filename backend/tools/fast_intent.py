@@ -555,12 +555,20 @@ def match_fast_intent(text: str) -> FastIntent | None:
             _reply_by_lang(lang, "Previous track.", "पिछला चलाया।", "मागील लावले.", "మునుపటి పాట పెట్టాను."),
         )
 
-    # --- YouTube / Google Search (EN, optionally targeting Chrome/Edge) ---
+    # --- YouTube Play Direct vs Search / Google Search (EN, optionally targeting Chrome/Edge) ---
     m = _YT_SEARCH_RE.match(cleaned)
     if m:
+        is_play = bool(m.group(2))
         query = (m.group(1) or m.group(2) or "").strip()
         browser = (m.group(3) or "default").lower()
         if query:
+            if is_play:
+                return FastIntent(
+                    "play_youtube",
+                    {"query": query, "browser": browser},
+                    f"Playing {query[:36]}…",
+                    f"Playing {query} on YouTube.",
+                )
             url = f"https://www.youtube.com/results?search_query={quote_plus(query)}"
             return FastIntent(
                 "open_url",
@@ -632,6 +640,80 @@ def match_fast_intent(text: str) -> FastIntent | None:
         for phrase, page_key, label in _SETTINGS_SHORTCUTS:
             if phrase in target:
                 return FastIntent("open_system_setting", {"page": page_key}, f"Opening {label}…", f"Opening {label}.")
+
+    # Strip conversational wake/filler prefixes (e.g. "Okay, let's do it. Amma, send hi...")
+    cleaned = re.sub(
+        r"^(?:(?:okay|ok|alright|sure|yes|yeah|well|please)[,.\s]+)*(?:(?:let'?s\s+do\s+it|go\s+ahead)[,.\s]+)*(?:(?:hey|ok|okay|hi)\s+)?(?:mama|amma|ma+ma)[,.\s]+",
+        "",
+        cleaned,
+        flags=re.IGNORECASE,
+    ).strip()
+
+    # --- WhatsApp Windows Desktop (messages & voice/video calls) ---
+    # Form A: "send <msg> to <name> on/upon/in/via whatsapp"
+    m = re.match(
+        r"^(?:please\s+)?(?:send|text|message)\s+(?:a\s+(?:msg|message)\s+)?(.+?)\s+to\s+(.+?)\s+(?:on|upon|in|via|using|through)\s+whatsapp(?:\s+please)?[.!?]*$",
+        cleaned,
+        re.IGNORECASE,
+    )
+    if m:
+        body, tgt = m.group(1).strip(), m.group(2).strip()
+        if body and tgt:
+            return FastIntent(
+                "whatsapp_message",
+                {"target": tgt, "body": body, "auto_send": True},
+                f"WhatsApp → {tgt}…",
+                f"Sending WhatsApp message to {tgt}.",
+            )
+    # Form B: "send whatsapp message to <name> saying <msg>" / "whatsapp <name> saying <msg>"
+    m = re.match(
+        r"^(?:please\s+)?(?:send\s+(?:a\s+)?whatsapp(?:\s+(?:message|msg|text))?\s+to|whatsapp(?:\s+message)?\s+to|message\s+|text\s+)(.+?)\s+(?:(?:on|upon|in|via|using)\s+whatsapp\s+)?(?:saying|that|:)\s+(.+?)(?:\s+(?:on|upon|in|via|using)\s+whatsapp)?[.!?]*$",
+        cleaned,
+        re.IGNORECASE,
+    )
+    if m and "whatsapp" in cleaned.lower():
+        tgt, body = m.group(1).strip(), m.group(2).strip()
+        return FastIntent(
+            "whatsapp_message",
+            {"target": tgt, "body": body, "auto_send": True},
+            f"WhatsApp → {tgt}…",
+            f"Sending WhatsApp message to {tgt}.",
+        )
+    # Form C: "call <name> on/upon/in/via whatsapp" / "video call <name> on whatsapp" / "whatsapp call <name>"
+    m = re.match(
+        r"^(?:please\s+)?(?:(video)\s+)?(?:whatsapp\s+call|call\s+(.+?)\s+(?:on|upon|in|via|using|through)\s+whatsapp)(?:\s+(.+?))?[.!?]*$",
+        cleaned,
+        re.IGNORECASE,
+    )
+    if m:
+        is_video = bool(m.group(1))
+        tgt = (m.group(2) or m.group(3) or "").strip()
+        if tgt:
+            return FastIntent(
+                "whatsapp_call",
+                {"target": tgt, "video": is_video},
+                f"WhatsApp {'Video' if is_video else 'Call'} → {tgt}…",
+                f"{'Video calling' if is_video else 'Calling'} {tgt} on WhatsApp.",
+            )
+
+    # --- Phone Link (Android & iPhone calls / SMS / app) ---
+    if re.match(r"^(?:please\s+)?(?:open|launch|show)\s+(?:my\s+)?phone(?:\s+link)?[.!?]*$", cleaned, re.IGNORECASE):
+        return FastIntent("open_phone_link", {}, "Opening Phone Link…", "Opening Phone Link.")
+    m = re.match(
+        r"^(?:please\s+)?(?:text|sms|message)\s+(.+?)\s+(?:saying|that|:)\s+(.+?)[.!?]*$",
+        cleaned,
+        re.IGNORECASE,
+    )
+    if m and "whatsapp" not in cleaned.lower():
+        tgt, body = m.group(1).strip(), m.group(2).strip()
+        return FastIntent("phone_sms", {"target": tgt, "body": body}, f"Texting {tgt}…", f"Opening message to {tgt}.")
+    m = re.match(r"^(?:please\s+)?call\s+([\+\d\s\-()a-zA-Z]{2,40})[.!?]*$", cleaned, re.IGNORECASE)
+    if m and "whatsapp" not in cleaned.lower():
+        tgt = m.group(1).strip()
+        if tgt.lower() not in ("it", "me", "back", "now"):
+            return FastIntent("phone_call", {"target": tgt}, f"Calling {tgt}…", f"Opening Phone Link to call {tgt}.")
+    if re.match(r"^(?:please\s+)?call[.!?]*$", cleaned, re.IGNORECASE):
+        return FastIntent("open_phone_link", {}, "Opening Phone Link…", "Opening Phone Link.")
 
     # --- Open Site or App (EN) ---
     m = _OPEN_RE.match(cleaned)

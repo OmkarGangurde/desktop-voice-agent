@@ -11,3 +11,10 @@
   nsExec::ExecToLog 'taskkill /F /T /IM voice-agent-desktop.exe'
   Sleep 400
 !macroend
+
+; Clean uninstall wipes old analytics/session SQLite so a fresh reinstall starts with "No data yet"
+!macro NSIS_HOOK_POSTUNINSTALL
+  Delete "$LOCALAPPDATA\VoiceAgentDesktop\config.sqlite"
+  Delete "$LOCALAPPDATA\VoiceAgentDesktop\config.sqlite-wal"
+  Delete "$LOCALAPPDATA\VoiceAgentDesktop\config.sqlite-shm"
+!macroend

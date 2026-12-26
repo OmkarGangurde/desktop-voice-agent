@@ -15,7 +15,7 @@ from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 APP_NAME = "VoiceAgentDesktop"
-APP_VERSION = "0.3.3"
+APP_VERSION = "0.3.4"
 KEYRING_SERVICE = "VoiceAgentDesktop"
 
 
@@ -53,12 +53,12 @@ class Settings(BaseSettings):
 
     # Local optional Ollama endpoint
     ollama_url: str = "http://localhost:11434"
-    ollama_timeout_sec: float = Field(default=0.8, gt=0.1, le=10.0)
+    ollama_timeout_sec: float = Field(default=1.5, gt=0.1, le=10.0)
 
     # Caching & latency tuning
     hardware_cache_ttl_sec: float = Field(default=30.0, ge=0.0)
-    http_connect_timeout_sec: float = Field(default=3.0, gt=0.2)
-    http_read_timeout_sec: float = Field(default=20.0, gt=1.0)
+    http_connect_timeout_sec: float = Field(default=2.0, gt=0.2)
+    http_read_timeout_sec: float = Field(default=35.0, gt=1.0)
     ws_audio_level_hz: int = Field(default=20, ge=5, le=60)
 
     # Portable storage root (%LOCALAPPDATA%\VoiceAgentDesktop)

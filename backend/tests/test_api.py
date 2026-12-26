@@ -149,12 +149,27 @@ def test_ws_voice_syncs_multiple_windows(tmp_path: Path) -> None:
         patch("backend.system.secrets.keyring.set_password", mem.set_password),
         patch("backend.system.secrets.keyring.delete_password", mem.delete_password),
         patch("backend.main.detect_hardware_async", return_value=_fake_hw()),
+        patch.object(
+            ctx,
+            "compute_setup_gate",
+            return_value={
+                "complete": True,
+                "onboarding_completed": True,
+                "ai_ready": True,
+                "stt_ready": True,
+                "voice_ready": True,
+                "missing": [],
+                "message": "ok",
+            },
+        ),
         patch.object(ctx.router, "stream_chat", side_effect=fake_stream),
     ):
         with TestClient(app) as client:
             with client.websocket_connect("/ws/voice") as ws_dash, client.websocket_connect("/ws/voice") as ws_island:
                 assert ws_dash.receive_json()["state"] == "idle"
                 assert ws_island.receive_json()["state"] == "idle"
+                assert ws_dash.receive_json()["type"] == "setup_gate"
+                assert ws_island.receive_json()["type"] == "setup_gate"
 
                 ws_dash.send_json({"type": "text_prompt", "text": "Hi", "speak": False})
 

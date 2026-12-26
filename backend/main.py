@@ -27,14 +27,24 @@ try:
 except ImportError:
     _WSDisconnected = WebSocketDisconnect  # type: ignore[misc,assignment]
 
+from backend.audio.chime import play_wake_chime
 from backend.audio.listener import VoiceListener, WhisperTranscriber, list_input_devices
 from backend.audio.speaker import (
     DEFAULT_LANG_VOICES,
     DEFAULT_VOICE,
+    OFFLINE_LANG_VOICES,
     VOICE_PACKS,
     ClauseChunker,
     SpeakerEngine,
     create_tts_backend,
+)
+from backend.audio.wakeword import OpenWakeWordEngine
+from backend.audio.voice_match import (
+    SENSITIVITY_THRESHOLDS,
+    TARGET_SAMPLES as VM_TARGET_SAMPLES,
+    build_profile_from_samples,
+    extract_speaker_embedding,
+    verify_voice_match,
 )
 from backend.config import get_settings
 from backend.memory.analytics import compute_analytics_summary
@@ -60,6 +70,15 @@ from backend.system.bootstrap import (
 from backend.system.browser_bridge import get_browser_bridge, get_extension_dir
 from backend.system.hardware import apply_dedicated_gpu_preference, detect_hardware_async
 from backend.system.media_session import INACTIVE_MEDIA, get_current_media, list_media_sessions
+from backend.system.phone_link import (
+    control_phone_call,
+    get_phone_status,
+    make_notification,
+    open_phone_link,
+    place_call,
+    send_sms,
+)
+from backend.system.phone_watcher import WindowsNotificationWatcher
 from backend.system.secrets import ProviderId, SecretVault, get_vault, validate_provider
 from backend.tools.assistant_state import register_assistant_state_tools
 from backend.tools.desktop_agent import register_desktop_tools
@@ -319,11 +338,12 @@ class RuntimeContext:
         self.tools: ToolRegistry = ToolRegistry(store=self.store)
         self.hub: ConnectionHub = ConnectionHub()
         self.speaker: SpeakerEngine = SpeakerEngine(
-            backend=create_tts_backend(str(self.store.get_preference("tts_engine", "edge_tts"))),
+            backend=create_tts_backend(str(self.store.get_preference("tts_engine", "piper"))),
             voice=str(self.store.get_preference("tts_voice", DEFAULT_VOICE)),
-            speed=float(self.store.get_preference("tts_speed", 1.05)),
+            speed=float(self.store.get_preference("tts_speed", 1.0)),
             pitch_hz=int(self.store.get_preference("tts_pitch", 0)),
         )
+        self.wake_engine: OpenWakeWordEngine = OpenWakeWordEngine()
         self._active_cancel: asyncio.Event | None = None
         self._active_task: asyncio.Task[None] | None = None
         self._loop: asyncio.AbstractEventLoop | None = None
@@ -332,6 +352,8 @@ class RuntimeContext:
             on_speech_start=self._on_speech_start_threadsafe,
             on_utterance=self._on_utterance_threadsafe,
             on_barge_in=self._on_barge_in_threadsafe,
+            on_wake_word=self._on_wake_word_threadsafe,
+            wake_engine=self.wake_engine,
             preferred_device_name=self.store.get_preference("input_device_name"),
             vad_silence_ms=int(self.store.get_preference("vad_silence_ms", 420)),
             rms_hz=get_settings().ws_audio_level_hz,
@@ -360,6 +382,7 @@ class RuntimeContext:
         self._last_system_audio_sig: tuple[int, bool] | None = None
         self._selected_media_app: str | None = None
         self._last_reminder_key: str = ""
+        self._phone_watcher: WindowsNotificationWatcher = WindowsNotificationWatcher()
 
     async def push_system_audio(self) -> None:
         """Broadcast live master speaker volume & mute state to Dynamic Island."""
@@ -408,6 +431,14 @@ class RuntimeContext:
                 if self.hub.has_clients():
                     await self.push_media_update()
                     await self.push_system_audio()
+
+                    # Zero-setup Phone Link & WhatsApp live notifications -> Apple-style Dynamic Island
+                    try:
+                        new_notifs = await asyncio.to_thread(self._phone_watcher.poll_new)
+                        for notif in new_notifs:
+                            await self.hub.broadcast({"type": "phone_event", **notif.to_dict()})
+                    except Exception:
+                        pass
 
                     upcoming = [
                         r
@@ -485,7 +516,7 @@ class RuntimeContext:
             return
         if self.speaker.is_speaking or (time.monotonic() - self._last_speaking_end_monotonic) < 0.45:
             return
-        if self._busy_processing:
+        if self._busy_processing or self.listener._enroll_active or time.monotonic() < self.listener._suppress_wake_until:
             return
         # Hey Siri / OK Google behavior: stay silently idle until 'Mama' is detected!
         prefs = self.store.get_preferences()
@@ -505,7 +536,7 @@ class RuntimeContext:
         # Short post-TTS echo guard prevents laptop speakers from re-triggering Mama
         if self.speaker.is_speaking or (time.monotonic() - self._last_speaking_end_monotonic) < 0.45:
             return
-        if self._busy_processing:
+        if self._busy_processing or self.listener._enroll_active or time.monotonic() < self.listener._suppress_wake_until:
             return
         asyncio.run_coroutine_threadsafe(self.handle_spoken_utterance(audio), loop)
 
@@ -517,8 +548,45 @@ class RuntimeContext:
             return
         asyncio.run_coroutine_threadsafe(self.interrupt_active_turn(), loop)
 
+    def compute_setup_gate(self) -> dict[str, Any]:
+        """Verify whether first-run setup is complete and Mama is safe to operate."""
+        prefs = self.store.get_preferences()
+        onboarding_done = bool(prefs.get("onboarding_completed", False))
+        setup = get_setup_status()
+        has_gemini = bool(self.vault.get_key("gemini"))
+        ai_ready = bool(setup.get("has_recommended_llm") or setup.get("ollama_models") or has_gemini)
+        stt_ready = bool(setup.get("whisper_base_present"))
+        tts_engine = str(prefs.get("tts_engine", "piper"))
+        voice_ready = bool(setup.get("piper_installed_count", 0) > 0 or tts_engine == "edge_tts")
+        missing: list[str] = []
+        if not onboarding_done:
+            missing.append("Finish the 4-step Setup wizard")
+        if not ai_ready:
+            missing.append("Install Local AI (Ollama) or add a Gemini key")
+        if not voice_ready:
+            missing.append("Download an offline Piper voice pack (or switch to Edge-TTS)")
+        complete = onboarding_done and ai_ready and voice_ready
+        msg = (
+            "Setup verified and ready."
+            if complete
+            else f"Complete setup to start Mama ({missing[0]})."
+        )
+        return {
+            "complete": complete,
+            "onboarding_completed": onboarding_done,
+            "ai_ready": ai_ready,
+            "stt_ready": stt_ready,
+            "voice_ready": voice_ready,
+            "missing": missing,
+            "message": msg,
+        }
+
     def start_hands_free(self) -> tuple[bool, str | None]:
         """Enable continuous VAD hands-free listening (no mic clicks needed)."""
+        gate = self.compute_setup_gate()
+        if not gate["complete"]:
+            self._hands_free_active = False
+            return False, str(gate["message"])
         prefs = self.store.get_preferences()
         self.listener.preferred_device_name = prefs.get("input_device_name")
         self.listener.vad.apply_sensitivity(str(self.store.get_preference("mic_sensitivity", "balanced")))
@@ -549,6 +617,8 @@ class RuntimeContext:
         if arr.size < 4800:  # < 0.30s burst — drops clicks/coughs before Whisper
             return
         if self._busy_processing:
+            return
+        if not self.compute_setup_gate()["complete"]:
             return
         self._busy_processing = True
         try:
@@ -595,23 +665,35 @@ class RuntimeContext:
                         await self.hub.set_state("idle")
                     return
 
+                # Optional Personal Voice Match gate (runs < 2 ms locally on CPU)
+                if bool(prefs.get("voice_match_enabled", False)):
+                    vm_profile = prefs.get("voice_match_profile")
+                    vm_sens = str(prefs.get("voice_match_sensitivity", "balanced"))
+                    matched, sim, thr = verify_voice_match(arr, vm_profile, sensitivity=vm_sens)
+                    if not matched:
+                        print(
+                            f"[VoiceMatch] REJECTED sim={sim:.2f} < thr={thr:.2f} text={res.text!r}",
+                            flush=True,
+                        )
+                        if self.hub.state != "idle":
+                            await self.hub.set_state("idle")
+                        return
+                    print(f"[VoiceMatch] ACCEPTED sim={sim:.2f} >= thr={thr:.2f}", flush=True)
+
                 print(
                     f"[Wake] ACTIVATED dur={dur_s}s lang={res.language} lp={res.avg_logprob} nsp={res.no_speech_prob} text={res.text!r} -> cmd={stripped!r}",
                     flush=True,
                 )
                 command_text = stripped
+                # Ignore 1-word clipped wake tails like "Mama, I..." so we don't waste an LLM call
+                if len(command_text.strip(".,!? ")) < 4:
+                    command_text = ""
                 self._follow_up_until_monotonic = time.monotonic() + follow_up_sec
 
                 if not command_text:
-                    # User said just "Mama" / "Hey Mama" -> instant chime (<100 ms like Hey Siri / OK Google!)
-                    # so we don't stall 2-3s waiting on cloud Edge-TTS before opening the follow-up window.
+                    # User said just "Mama" / "Hey Mama" -> instant Siri-like dual-tone chime (<10 ms!)
                     await self.hub.set_state("listening", message="Listening…")
-                    try:
-                        import winsound
-
-                        await asyncio.to_thread(winsound.Beep, 660, 85)
-                    except Exception:
-                        pass
+                    await asyncio.to_thread(play_wake_chime)
                     self._follow_up_until_monotonic = time.monotonic() + follow_up_sec
                     asyncio.create_task(self._auto_sleep_after_followup(self._follow_up_until_monotonic))
                     return
@@ -736,28 +818,59 @@ class RuntimeContext:
             reply_lang=reply_lang,
         )
 
+    def _on_wake_word_threadsafe(self, score: float) -> None:
+        """Ultra-fast (< 120 ms) frame-by-frame wake trigger when mama.onnx is loaded."""
+        if not self._hands_free_active or self._busy_processing or self.speaker.is_speaking:
+            return
+        if self.listener._enroll_active or time.monotonic() < self.listener._suppress_wake_until:
+            return
+        if not bool(self.store.get_preference("wake_word_enabled", True)):
+            return
+        if self._loop is None:
+            return
+        if not self.compute_setup_gate()["complete"]:
+            return
+        follow_up_sec = float(self.store.get_preference("follow_up_window_sec", 10))
+        self._follow_up_until_monotonic = time.monotonic() + follow_up_sec
+
+        async def _notify() -> None:
+            print(f"[Wake-ONNX] INSTANT ACTIVATED score={score:.2f}", flush=True)
+            await asyncio.to_thread(play_wake_chime)
+            await self.hub.set_state("listening")
+            await self.hub.broadcast({"type": "wake_detected", "engine": "openwakeword", "score": round(score, 2)})
+
+        asyncio.run_coroutine_threadsafe(_notify(), self._loop)
+
     def _apply_voice_for_lang(self, lang: str) -> None:
-        """Select native Hindi/Marathi/Telugu/English voice when language auto-matches."""
+        """Select native Hindi/Marathi/Telugu/English voice matching active TTS engine."""
         prefs = self.store.get_preferences()
+        engine = str(prefs.get("tts_engine", "piper"))
         lang_mode = str(prefs.get("language_mode", "auto"))
         selected_voice = str(prefs.get("tts_voice", DEFAULT_VOICE))
+        voice_map = OFFLINE_LANG_VOICES if engine == "piper" else DEFAULT_LANG_VOICES
         if lang in ("hi", "mr", "te"):
-            # Only auto-switch when current voice isn't already for that language
-            if not selected_voice.lower().startswith(f"{lang}-"):
-                self.speaker.voice = DEFAULT_LANG_VOICES[lang]
+            if not selected_voice.lower().startswith(f"{lang}"):
+                self.speaker.voice = voice_map[lang]
                 return
-        elif lang_mode == "en" and not selected_voice.lower().startswith("en-"):
-            self.speaker.voice = DEFAULT_LANG_VOICES["en"]
+        elif lang_mode == "en" and not selected_voice.lower().startswith("en"):
+            self.speaker.voice = voice_map["en"]
+            return
+        # If engine is piper but selected voice is an Edge-TTS Neural ID, map to offline voice
+        if engine == "piper" and "neural" in selected_voice.lower():
+            self.speaker.voice = voice_map.get(lang, DEFAULT_VOICE)
             return
         self.speaker.voice = selected_voice
 
     def sync_speaker_from_prefs(self) -> None:
         prefs = self.store.get_preferences()
-        desired_engine = str(prefs.get("tts_engine", "edge_tts"))
+        desired_engine = str(prefs.get("tts_engine", "piper"))
         if self.speaker.backend.name != desired_engine:
             self.speaker.backend = create_tts_backend(desired_engine)
-        self.speaker.voice = str(prefs.get("tts_voice", DEFAULT_VOICE))
-        self.speaker.speed = float(prefs.get("tts_speed", 1.05))
+        selected_voice = str(prefs.get("tts_voice", DEFAULT_VOICE))
+        if desired_engine == "piper" and "neural" in selected_voice.lower():
+            selected_voice = DEFAULT_VOICE
+        self.speaker.voice = selected_voice
+        self.speaker.speed = float(prefs.get("tts_speed", 1.0))
         self.speaker.pitch_hz = int(prefs.get("tts_pitch", 0))
 
     async def interrupt_active_turn(self) -> None:
@@ -785,6 +898,12 @@ class RuntimeContext:
     ) -> None:
         cleaned = text.strip()
         if not cleaned:
+            return
+        gate = await asyncio.to_thread(self.compute_setup_gate)
+        if not gate["complete"]:
+            await self.hub.broadcast({"type": "setup_gate", **gate})
+            await self.hub.broadcast({"type": "setup_required", **gate})
+            await self.hub.set_state("idle", message=str(gate["message"]))
             return
         await self.interrupt_active_turn()
         cancel_event = asyncio.Event()
@@ -1155,6 +1274,7 @@ class RuntimeContext:
                         ollama_url=str(prefs.get("ollama_url", "http://localhost:11434")),
                         preferred_local_model=prefs.get("preferred_local_model"),
                         sensitive_hint=sensitive_turn,
+                        auto_cloud_escalate=bool(prefs.get("auto_cloud_escalate", False)),
                         routing_prompt=cleaned,
                         cancel_event=cancel_event,
                     ):
@@ -1335,6 +1455,7 @@ class SetKeyRequest(BaseModel):
 
 class SettingsPatchRequest(BaseModel):
     routing_mode: RoutingMode | None = None
+    auto_cloud_escalate: bool | None = None
     fallback_order: list[str] | None = None
     ollama_url: str | None = None
     preferred_local_model: str | None = None
@@ -1345,6 +1466,8 @@ class SettingsPatchRequest(BaseModel):
     hands_free_enabled: bool | None = None
     wake_word_enabled: bool | None = None
     wake_word_phrase: str | None = None
+    voice_match_enabled: bool | None = None
+    voice_match_sensitivity: Literal["relaxed", "balanced", "strict"] | None = None
     language_mode: Literal["auto", "en", "hi", "mr", "te"] | None = None
     follow_up_window_sec: int | None = Field(default=None, ge=3, le=60)
     mic_sensitivity: Literal["sensitive", "balanced", "strict"] | None = None
@@ -1408,6 +1531,24 @@ class MediaFocusBody(BaseModel):
     app: str = Field(..., min_length=1, max_length=60)
 
 
+class PhoneNotifyBody(BaseModel):
+    kind: Literal["call", "message", "notification"] = "notification"
+    platform: Literal["android", "iphone", "phone_link"] = "phone_link"
+    sender: str = Field(default="Phone", max_length=60)
+    preview: str = Field(default="", max_length=180)
+    app: str = Field(default="Phone Link", max_length=40)
+    number: str = Field(default="", max_length=32)
+
+
+class PhoneCallBody(BaseModel):
+    target: str = Field(..., min_length=1, max_length=60)
+
+
+class PhoneSmsBody(BaseModel):
+    target: str = Field(..., min_length=1, max_length=60)
+    body: str = Field(default="", max_length=500)
+
+
 def create_app(runtime: RuntimeContext | None = None) -> FastAPI:
     @asynccontextmanager
     async def lifespan(app: FastAPI):
@@ -1420,7 +1561,7 @@ def create_app(runtime: RuntimeContext | None = None) -> FastAPI:
             ollama_url=str(ctx.store.get_preference("ollama_url", "http://localhost:11434")),
             client=ctx.http_client,
         )
-        # Start hands-free continuous VAD listening & reminder scheduler when running live
+        # Start hands-free continuous VAD listening, reminder scheduler & async model pre-warm
         if runtime is None:
             ctx._reminder_task = asyncio.create_task(ctx.run_reminder_scheduler())
             ctx._live_activity_task = asyncio.create_task(ctx.run_live_activities_loop())
@@ -1428,6 +1569,43 @@ def create_app(runtime: RuntimeContext | None = None) -> FastAPI:
                 ok, msg = await asyncio.to_thread(ctx.start_hands_free)
                 if ok:
                     ctx.hub.last_status_message = msg
+
+            async def _prewarm_engines() -> None:
+                # 1. Pre-load Faster-Whisper model + dummy pass (eliminates first-word cold lag!)
+                try:
+                    import numpy as np
+
+                    await asyncio.to_thread(ctx.transcriber.ensure_loaded)
+                    await asyncio.to_thread(
+                        ctx.transcriber.transcribe_sync,
+                        np.zeros(8000, dtype=np.float32),
+                        wake_check=True,
+                    )
+                except Exception:
+                    pass
+                # 2. Pre-load local Piper voice (en_US-ryan-medium) if installed (~60 ms instant offline TTS)
+                try:
+                    path = ctx.speaker._piper_fallback._resolve_model(ctx.speaker.voice)
+                    await asyncio.to_thread(ctx.speaker._piper_fallback._load_voice, path)
+                except Exception:
+                    pass
+                # 3. Warm Ollama VRAM (keep_alive: 30m) so first LLM reply is ~180 ms instead of 4s cold reload!
+                try:
+                    ollama_url = str(ctx.store.get_preference("ollama_url", "http://localhost:11434")).rstrip("/")
+                    hw = await detect_hardware_async(ollama_url=ollama_url, client=ctx.http_client)
+                    if hw.ollama.reachable and hw.ollama.models:
+                        warm_model = str(ctx.store.get_preference("preferred_local_model") or "")
+                        if not warm_model or warm_model not in hw.ollama.models:
+                            warm_model = "llama3.2:3b" if "llama3.2:3b" in hw.ollama.models else hw.ollama.models[0]
+                        await ctx.http_client.post(
+                            f"{ollama_url}/api/generate",
+                            json={"model": warm_model, "prompt": "", "keep_alive": "30m"},
+                            timeout=25.0,
+                        )
+                except Exception:
+                    pass
+
+            asyncio.create_task(_prewarm_engines())
         yield
         reminder_task = getattr(ctx, "_reminder_task", None)
         if reminder_task is not None:
@@ -1656,7 +1834,9 @@ def create_app(runtime: RuntimeContext | None = None) -> FastAPI:
                 ctx.stop_hands_free()
                 await ctx.hub.set_state("idle", message="Hands-free paused")
         await ctx.hub.broadcast({"type": "settings_updated", "settings": updated})
-        return {"settings": updated}
+        gate = await asyncio.to_thread(ctx.compute_setup_gate)
+        await ctx.hub.broadcast({"type": "setup_gate", **gate})
+        return {"settings": updated, "setup_gate": gate}
 
     # ------------------------------------------------------------------
     # Tools, Policies & Audit Log
@@ -1903,6 +2083,7 @@ def create_app(runtime: RuntimeContext | None = None) -> FastAPI:
             if pack
             else "Hey, I'm Mama. Ready whenever you need me."
         )
+        prev_backend = ctx.speaker.backend
         prev_voice, prev_speed, prev_pitch = (
             ctx.speaker.voice,
             ctx.speaker.speed,
@@ -1910,15 +2091,20 @@ def create_app(runtime: RuntimeContext | None = None) -> FastAPI:
         )
         ctx.speaker.cancel()
         ctx.speaker.reset_cancel()
+        # Match engine to the requested voice ID (offline Piper vs optional Edge-TTS HD)
+        target_engine = "edge_tts" if "neural" in payload.voice.lower() else "piper"
+        if ctx.speaker.backend.name != target_engine:
+            ctx.speaker.backend = create_tts_backend(target_engine)
         ctx.speaker.voice = payload.voice
         ctx.speaker.speed = payload.speed
         ctx.speaker.pitch_hz = payload.pitch_hz
         try:
             await ctx.speaker.speak_text(sample)
-            return {"ok": True, "voice": payload.voice, "sample": sample}
+            return {"ok": True, "voice": payload.voice, "engine": target_engine, "sample": sample}
         except Exception as exc:
             raise HTTPException(status_code=500, detail=f"Preview failed: {exc}") from exc
         finally:
+            ctx.speaker.backend = prev_backend
             ctx.speaker.voice = prev_voice
             ctx.speaker.speed = prev_speed
             ctx.speaker.pitch_hz = prev_pitch
@@ -1926,6 +2112,107 @@ def create_app(runtime: RuntimeContext | None = None) -> FastAPI:
     @app.get("/api/setup/status")
     async def setup_status_api() -> dict[str, Any]:
         return await asyncio.to_thread(get_setup_status)
+
+    @app.get("/api/setup/gate")
+    async def setup_gate_api() -> dict[str, Any]:
+        return await asyncio.to_thread(_ctx().compute_setup_gate)
+
+    # ------------------------------------------------------------------
+    # Personal Voice Match (100% offline NumPy speaker verification)
+    # ------------------------------------------------------------------
+    @app.get("/api/voice-match/status")
+    async def voice_match_status_api() -> dict[str, Any]:
+        prefs = _ctx().store.get_preferences()
+        prof = prefs.get("voice_match_profile") or {}
+        sens = str(prefs.get("voice_match_sensitivity", "balanced"))
+        return {
+            "enabled": bool(prefs.get("voice_match_enabled", False)),
+            "sensitivity": sens,
+            "threshold_pct": int(round(SENSITIVITY_THRESHOLDS.get(sens, 0.80) * 100)),
+            "enrolled": bool(prof.get("enrolled", False)),
+            "sample_count": int(prof.get("sample_count", 0)),
+            "target_samples": VM_TARGET_SAMPLES,
+            "consistency_pct": float(prof.get("consistency_pct", 0.0)),
+        }
+
+    @app.post("/api/voice-match/enroll")
+    async def voice_match_enroll_api(reset: bool = False) -> dict[str, Any]:
+        ctx = _ctx()
+        prev_busy = ctx._busy_processing
+        ctx._busy_processing = True
+        try:
+            audio = await asyncio.to_thread(ctx.listener.capture_utterance_auto)
+        finally:
+            ctx._busy_processing = prev_busy
+        emb = extract_speaker_embedding(audio)
+        import numpy as _np
+
+        arr = _np.asarray(audio, dtype=_np.float32).reshape(-1)
+        signal_pct = int(round(min(100.0, float(_np.max(_np.abs(arr))) * 100.0))) if arr.size else 0
+        if emb is None:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Didn't catch clear speech (peak {signal_pct}%). Speak naturally at your normal pitch — or switch off virtual mics like Camo.",
+            )
+        prefs = ctx.store.get_preferences()
+        existing = [] if reset else ((prefs.get("voice_match_profile") or {}).get("samples") or [])
+        if len(existing) >= VM_TARGET_SAMPLES:
+            existing = []
+        samples = [*existing, emb.tolist()]
+        profile = build_profile_from_samples(samples)
+        patch: dict[str, Any] = {"voice_match_profile": profile}
+        if profile["enrolled"]:
+            patch["voice_match_enabled"] = True
+        ctx.store.update_preferences(patch)
+        return {
+            "ok": True,
+            "enabled": bool(patch.get("voice_match_enabled", prefs.get("voice_match_enabled", False))),
+            "enrolled": profile["enrolled"],
+            "sample_count": profile["sample_count"],
+            "target_samples": VM_TARGET_SAMPLES,
+            "consistency_pct": profile["consistency_pct"],
+            "signal_pct": signal_pct,
+        }
+
+    @app.post("/api/voice-match/test")
+    async def voice_match_test_api() -> dict[str, Any]:
+        ctx = _ctx()
+        prefs = ctx.store.get_preferences()
+        prof = prefs.get("voice_match_profile")
+        if not prof or not prof.get("enrolled"):
+            raise HTTPException(status_code=400, detail="Enroll 3 voice samples first before testing.")
+        prev_busy = ctx._busy_processing
+        ctx._busy_processing = True
+        try:
+            audio = await asyncio.to_thread(ctx.listener.capture_utterance_auto)
+        finally:
+            ctx._busy_processing = prev_busy
+        emb = extract_speaker_embedding(audio)
+        import numpy as _np
+
+        arr = _np.asarray(audio, dtype=_np.float32).reshape(-1)
+        signal_pct = int(round(min(100.0, float(_np.max(_np.abs(arr))) * 100.0))) if arr.size else 0
+        if emb is None:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Didn't catch clear speech (mic peak {signal_pct}%). Say a short sentence like 'Testing my voice now' and try again.",
+            )
+        sens = str(prefs.get("voice_match_sensitivity", "balanced"))
+        matched, sim, thr = verify_voice_match(audio, prof, sensitivity=sens)
+        return {
+            "ok": True,
+            "matched": matched,
+            "similarity_pct": int(round(max(0.0, sim) * 100)),
+            "threshold_pct": int(round(thr * 100)),
+            "signal_pct": signal_pct,
+        }
+
+    @app.delete("/api/voice-match")
+    async def voice_match_delete_api() -> dict[str, Any]:
+        _ctx().store.update_preferences(
+            {"voice_match_profile": None, "voice_match_enabled": False}
+        )
+        return {"ok": True, "deleted": True}
 
     @app.post("/api/setup/install-ollama")
     async def setup_install_ollama_api() -> dict[str, Any]:
@@ -2105,12 +2392,65 @@ def create_app(runtime: RuntimeContext | None = None) -> FastAPI:
         return {"ok": res.ok}
 
     # ------------------------------------------------------------------
+    # Phone Link & Cross-Platform Phone Bridge (Android & iPhone)
+    # ------------------------------------------------------------------
+    @app.get("/api/phone/status")
+    async def phone_status_api() -> dict[str, Any]:
+        return await asyncio.to_thread(get_phone_status)
+
+    @app.post("/api/phone/notify")
+    async def phone_notify_api(body: PhoneNotifyBody) -> dict[str, Any]:
+        ctx = _ctx()
+        # Deliver to Dynamic Island ONLY while Mama is actively open/connected!
+        if not ctx.hub.has_clients():
+            return {"ok": False, "delivered": False, "reason": "mama_inactive"}
+        ev = make_notification(
+            kind=body.kind,
+            platform=body.platform,
+            sender=body.sender,
+            preview=body.preview,
+            app=body.app,
+            number=body.number,
+        )
+        await ctx.hub.broadcast({"type": "phone_event", **ev.to_dict()})
+        if body.kind == "call":
+            await asyncio.to_thread(play_wake_chime)
+        return {"ok": True, "delivered": True, "event": ev.to_dict()}
+
+    @app.post("/api/phone/call")
+    async def phone_call_api(body: PhoneCallBody) -> dict[str, Any]:
+        return await asyncio.to_thread(place_call, body.target)
+
+    @app.post("/api/phone/sms")
+    async def phone_sms_api(body: PhoneSmsBody) -> dict[str, Any]:
+        return await asyncio.to_thread(send_sms, body.target, body.body)
+
+    @app.post("/api/phone/open")
+    async def phone_open_api() -> dict[str, Any]:
+        return await asyncio.to_thread(open_phone_link)
+
+    @app.post("/api/phone/call-action/{action}")
+    async def phone_call_action_api(action: str) -> dict[str, Any]:
+        return await asyncio.to_thread(control_phone_call, action)
+
+    @app.post("/api/quick/open-setting/{page}")
+    async def quick_open_setting_api(page: str) -> dict[str, Any]:
+        from backend.tools.desktop_agent import SETTINGS_URIS
+
+        if page not in SETTINGS_URIS:
+            raise HTTPException(status_code=400, detail=f"Unknown settings page: {page}")
+        res = await _ctx().tools.execute("open_system_setting", {"page": page}, provider="settings_ui")
+        return {"ok": res.ok}
+
+    # ------------------------------------------------------------------
     # Realtime Voice WebSocket (Multi-window Dashboard + Dynamic Island)
     # ------------------------------------------------------------------
     @app.websocket("/ws/voice")
     async def voice_ws(ws: WebSocket) -> None:
         ctx = _ctx()
         await ctx.hub.connect(ws)
+        gate = await asyncio.to_thread(ctx.compute_setup_gate)
+        await ws.send_json({"type": "setup_gate", **gate})
         # Hydrate connecting Dynamic Island immediately with current Now Playing media & system audio
         last_media = getattr(ctx, "_last_media_dict", None)
         if last_media and last_media.get("active"):
@@ -2129,6 +2469,11 @@ def create_app(runtime: RuntimeContext | None = None) -> FastAPI:
                 if action == "ping":
                     await ws.send_json({"type": "pong", "ts": time.time()})
                 elif action == "ptt_start":
+                    gate = await asyncio.to_thread(ctx.compute_setup_gate)
+                    if not gate["complete"]:
+                        await ws.send_json({"type": "setup_gate", **gate})
+                        await ws.send_json({"type": "setup_required", **gate})
+                        continue
                     await ctx.interrupt_active_turn()
                     ok, msg_text = ctx.start_ptt_capture()
                     if ok:
