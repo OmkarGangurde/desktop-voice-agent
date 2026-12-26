@@ -223,7 +223,7 @@ export default function OnboardingPage() {
                     {(hardware?.recommended_tier ?? "hybrid").replace("_", " ")}
                   </span>
                   {hardware?.recommended_local_model
-                    ? ` · Auto local model: ${hardware.recommended_local_model}`
+                    ? ` · Auto local model: ${hardware.recommended_tier === "cloud_first" ? "llama3.2:1b" : "llama3.2:3b"}`
                     : ""}
                 </p>
                 <p className="text-zinc-400 text-[12px]">

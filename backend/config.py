@@ -15,7 +15,7 @@ from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 APP_NAME = "VoiceAgentDesktop"
-APP_VERSION = "0.3.7"
+APP_VERSION = "0.3.8"
 KEYRING_SERVICE = "VoiceAgentDesktop"
 
 

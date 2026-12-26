@@ -374,6 +374,22 @@ def get_setup_status() -> dict[str, Any]:
             )
         )
 
+    o_part = _ollama_installer_path().with_suffix(".exe.part")
+    if not ollama_exe and not running and o_part.exists() and o_part.stat().st_size > 0 and "ollama" not in jobs:
+        o_bytes = o_part.stat().st_size
+        pct = 2.0 + min(36.0, (o_bytes / _OLLAMA_SETUP_EST_BYTES) * 36.0)
+        jobs["ollama"] = asdict(
+            JobState(
+                key="ollama",
+                status="paused",
+                progress_pct=pct,
+                bytes_done=o_bytes,
+                bytes_total=_OLLAMA_SETUP_EST_BYTES,
+                message=f"Paused at {round(o_bytes / 1073741824, 2)} / 1.96 GB — click Resume.",
+                updated_at=time.time(),
+            )
+        )
+
     from backend.audio.wakeword import find_mama_wakeword_model
 
     ww_model = find_mama_wakeword_model()
@@ -619,6 +635,14 @@ def ensure_ollama_running_bg() -> bool:
         return False
 
 
+_OLLAMA_SETUP_URL = "https://ollama.com/download/OllamaSetup.exe"
+_OLLAMA_SETUP_EST_BYTES = 2_110_000_000  # ~2.0 GB Windows installer (verified HTTP 200, Range-resumable)
+
+
+def _ollama_installer_path() -> Path:
+    return get_settings().tmp_audio_dir / "OllamaSetup.exe"
+
+
 def start_install_ollama_job(model: str = "llama3.2:3b") -> dict[str, Any]:
     key = "ollama"
     if _is_job_running(key):
@@ -629,44 +653,126 @@ def start_install_ollama_job(model: str = "llama3.2:3b") -> dict[str, Any]:
     def _worker() -> None:
         last_bytes = 0
         last_total = 0
+        stage = "runtime"
+        setup_exe = _ollama_installer_path()
+        setup_part = setup_exe.with_suffix(setup_exe.suffix + ".part")
         try:
             exe = _find_ollama_exe()
             running, models = _probe_ollama_models_sync()
             flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
 
             if not exe and not running:
-                winget = shutil.which("winget")
-                if not winget:
-                    raise RuntimeError("winget not available. Install Ollama manually from ollama.com/download/windows.")
-                _set_job(key, status="running", progress_pct=5.0, message="Installing Ollama runtime via winget…")
-                proc = subprocess.run(
-                    [
-                        winget,
-                        "install",
-                        "-e",
-                        "--id",
-                        "Ollama.Ollama",
-                        "--accept-package-agreements",
-                        "--accept-source-agreements",
-                    ],
-                    capture_output=True,
-                    text=True,
-                    timeout=300,
-                    check=False,
-                    creationflags=flags,
-                )
-                exe = _find_ollama_exe()
-                if proc.returncode != 0 and not exe:
-                    raise RuntimeError((proc.stderr or proc.stdout or "winget install failed")[:180])
+                # Primary path: direct resumable HTTP download of OllamaSetup.exe
+                # (~2.0 GB — far too large for silent winget with a 5-min timeout!).
+                # Shows live GB/MB progress, real MB/s speed, and supports Pause/Resume.
+                if not (setup_exe.exists() and setup_exe.stat().st_size > 100_000_000):
+                    existing = setup_part.stat().st_size if setup_part.exists() else 0
+                    last_bytes, last_total = existing, _OLLAMA_SETUP_EST_BYTES
+                    start_pct = min(38.0, 2.0 + (existing / _OLLAMA_SETUP_EST_BYTES) * 36.0)
+                    _set_job(
+                        key,
+                        status="running",
+                        progress_pct=start_pct,
+                        bytes_done=existing,
+                        bytes_total=_OLLAMA_SETUP_EST_BYTES,
+                        message=(
+                            f"Resuming Ollama installer from {round(existing / 1073741824, 2)} GB…"
+                            if existing > 0
+                            else "Downloading Ollama installer (~2.0 GB, resumable)…"
+                        ),
+                    )
+
+                    def _dl_prog(d: int, t: int, spd: float) -> None:
+                        nonlocal last_bytes, last_total
+                        tot = max(t, _OLLAMA_SETUP_EST_BYTES, d, 1)
+                        last_bytes, last_total = d, tot
+                        pct = 2.0 + min(36.0, (d / tot) * 36.0)
+                        spd_txt = f" · {spd:.1f} MB/s" if spd >= 0.05 else ""
+                        _set_job(
+                            key,
+                            status="running",
+                            progress_pct=pct,
+                            bytes_done=d,
+                            bytes_total=tot,
+                            speed_mbps=spd,
+                            message=(
+                                f"Downloading Ollama ({round(d / 1073741824, 2)} / "
+                                f"{round(tot / 1073741824, 2)} GB{spd_txt})"
+                            ),
+                        )
+
+                    try:
+                        _download_file_resumable(
+                            _OLLAMA_SETUP_URL,
+                            setup_exe,
+                            _dl_prog,
+                            cancel_event=cancel_ev,
+                            fallback_total=_OLLAMA_SETUP_EST_BYTES,
+                        )
+                    except _DownloadPaused:
+                        raise
+                    except Exception as dl_exc:
+                        # Fallback to winget ONLY if direct download fails (e.g., proxy blocks GitHub CDN)
+                        winget = shutil.which("winget")
+                        if not winget:
+                            raise RuntimeError(f"Direct download failed ({str(dl_exc)[:120]}) and winget unavailable.") from dl_exc
+                        _set_job(key, status="running", progress_pct=10.0, message="Direct download failed — trying winget fallback…")
+                        proc = subprocess.run(
+                            [
+                                winget,
+                                "install",
+                                "-e",
+                                "--id",
+                                "Ollama.Ollama",
+                                "--accept-package-agreements",
+                                "--accept-source-agreements",
+                            ],
+                            capture_output=True,
+                            text=True,
+                            timeout=1800,
+                            check=False,
+                            creationflags=flags,
+                        )
+                        exe = _find_ollama_exe()
+                        if proc.returncode != 0 and not exe:
+                            raise RuntimeError((proc.stderr or proc.stdout or "winget install failed")[:180]) from dl_exc
+
+                if cancel_ev.is_set():
+                    raise _DownloadPaused()
+
+                # Run downloaded Inno Setup installer silently (per-user, no admin UAC required)
+                if not _find_ollama_exe() and setup_exe.exists():
+                    _set_job(key, status="running", progress_pct=39.0, message="Installing Ollama runtime (takes ~20–40s)…")
+                    proc = subprocess.run(
+                        [str(setup_exe), "/VERYSILENT", "/NORESTART", "/SUPPRESSMSGBOXES"],
+                        capture_output=True,
+                        text=True,
+                        timeout=300,
+                        check=False,
+                        creationflags=flags,
+                    )
+                    exe = _find_ollama_exe()
+                    if proc.returncode != 0 and not exe:
+                        raise RuntimeError((proc.stderr or proc.stdout or f"Ollama installer exited with code {proc.returncode}")[:180])
+                    # Clean up the 2 GB installer once installed
+                    setup_exe.unlink(missing_ok=True)
+                else:
+                    exe = _find_ollama_exe()
 
             if cancel_ev.is_set():
                 raise _DownloadPaused()
 
             running, models = _probe_ollama_models_sync()
             if not running and exe:
-                _set_job(key, status="running", progress_pct=15.0, message="Starting local Ollama service…")
-                subprocess.Popen([exe, "serve"], creationflags=flags)
-                for _ in range(25):
+                _set_job(key, status="running", progress_pct=42.0, message="Starting local Ollama service…")
+                subprocess.Popen(
+                    [exe, "serve"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    stdin=subprocess.DEVNULL,
+                    creationflags=flags,
+                )
+                for _ in range(30):
                     if cancel_ev.is_set():
                         raise _DownloadPaused()
                     time.sleep(0.5)
@@ -680,7 +786,9 @@ def start_install_ollama_job(model: str = "llama3.2:3b") -> dict[str, Any]:
                 _set_job(key, status="done", progress_pct=100.0, message=f"Ollama + {model} already ready offline!")
                 return
 
-            _set_job(key, status="running", progress_pct=18.0, message=f"Pulling {model} (resumes automatically if interrupted)…")
+            stage = "model"
+            last_bytes, last_total = 0, 0
+            _set_job(key, status="running", progress_pct=44.0, message=f"Pulling {model} (resumes automatically if interrupted)…")
             t_start = time.monotonic()
             base_bytes: int | None = None
             with httpx.stream(
@@ -710,7 +818,7 @@ def start_install_ollama_job(model: str = "llama3.2:3b") -> dict[str, Any]:
                         last_bytes, last_total = completed, total
                         elapsed = max(0.2, time.monotonic() - t_start)
                         speed = max(0.0, ((completed - base_bytes) / 1048576.0) / elapsed)
-                        pct = 18.0 + (completed / total) * 81.0
+                        pct = 44.0 + (completed / total) * 55.0
                         spd_txt = f" · {speed:.1f} MB/s" if speed >= 0.05 else ""
                         _set_job(
                             key,
@@ -722,21 +830,44 @@ def start_install_ollama_job(model: str = "llama3.2:3b") -> dict[str, Any]:
                             message=f"{status_txt} ({round(completed / 1073741824, 2)} / {round(total / 1073741824, 2)} GB{spd_txt})",
                         )
                     else:
-                        _set_job(key, status="running", progress_pct=max(18.0, _jobs[key].progress_pct if key in _jobs else 18.0), message=status_txt)
+                        _set_job(key, status="running", progress_pct=max(44.0, _jobs[key].progress_pct if key in _jobs else 44.0), message=status_txt)
 
             _set_job(key, status="done", progress_pct=100.0, bytes_done=last_total, bytes_total=last_total, message=f"Local AI ready offline ({model}).")
         except _DownloadPaused:
-            pct = (18.0 + (last_bytes / last_total) * 81.0) if last_total > 0 else 0.0
+            if stage == "runtime":
+                cur = setup_part.stat().st_size if setup_part.exists() else last_bytes
+                pct = 2.0 + min(36.0, (cur / _OLLAMA_SETUP_EST_BYTES) * 36.0)
+                _set_job(
+                    key,
+                    status="paused",
+                    progress_pct=pct,
+                    bytes_done=cur,
+                    bytes_total=_OLLAMA_SETUP_EST_BYTES,
+                    message=f"Paused at {round(cur / 1073741824, 2)} / 1.96 GB — click Resume to continue.",
+                )
+            else:
+                pct = (44.0 + (last_bytes / last_total) * 55.0) if last_total > 0 else 44.0
+                _set_job(
+                    key,
+                    status="paused",
+                    progress_pct=pct,
+                    bytes_done=last_bytes,
+                    bytes_total=last_total,
+                    message="Paused — Ollama resumes model download automatically on Resume.",
+                )
+        except Exception as exc:
+            cur = setup_part.stat().st_size if (stage == "runtime" and setup_part.exists()) else last_bytes
+            tot = _OLLAMA_SETUP_EST_BYTES if stage == "runtime" else last_total
+            pct = (2.0 + min(36.0, (cur / tot) * 36.0)) if (stage == "runtime" and tot > 0 and cur > 0) else 0.0
             _set_job(
                 key,
-                status="paused",
+                status="error",
                 progress_pct=pct,
-                bytes_done=last_bytes,
-                bytes_total=last_total,
-                message="Paused — Ollama resumes automatically when you click Resume.",
+                bytes_done=cur,
+                bytes_total=tot,
+                message="Ollama setup interrupted — click Resume/Retry to continue.",
+                error=str(exc)[:180],
             )
-        except Exception as exc:
-            _set_job(key, status="error", progress_pct=0.0, message="Ollama setup failed — click Resume/Retry.", error=str(exc)[:180])
 
     _set_job(key, status="running", progress_pct=2.0, message="Checking local AI status…")
     threading.Thread(target=_worker, daemon=True).start()

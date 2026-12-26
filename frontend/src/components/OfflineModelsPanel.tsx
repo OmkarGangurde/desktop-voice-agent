@@ -239,7 +239,7 @@ export function OfflineModelsPanel({ compact = false }: { compact?: boolean }) {
             <div>
               <p className="text-[13px] font-medium text-white">
                 Local AI — Ollama + llama3.2:3b{" "}
-                <span className="text-[11px] font-normal text-zinc-400">(~2.5 GB total)</span>
+                <span className="text-[11px] font-normal text-zinc-400">(~4.0 GB total · 1b on &lt;12 GB RAM)</span>
               </p>
               <p className="text-[11px] text-zinc-400">
                 {status?.has_recommended_llm
@@ -247,8 +247,8 @@ export function OfflineModelsPanel({ compact = false }: { compact?: boolean }) {
                   : status?.ollama_installed && !status?.ollama_running
                   ? "Ollama is installed — starting service automatically (takes ~3s)…"
                   : status?.ollama_installed
-                  ? "Ollama is running — click to download model (resumable)"
-                  : "Free private offline AI (auto-installs via winget + pulls model)"}
+                  ? "Ollama is running — click to download model (~2.0 GB, resumable)"
+                  : "Free private offline AI — direct resumable download (~2.0 GB runtime + ~2.0 GB model)"}
               </p>
             </div>
           </div>
